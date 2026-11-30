@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    name: build + test
+    name: build + test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -24,11 +24,19 @@ jobs:
           - amazonlinux:2023
           - ubuntu:22.04
           - ubuntu:26.04
+        # The image each tag pointed to on 2026-11-30.
+        include:
+          - os: amazonlinux:2023
+            image: amazonlinux:2023@sha256:edd3297df7d444ab9a7896b763d5305d4bab57d2fb3943e831c1713b97d32d9d
+          - os: ubuntu:22.04
+            image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+          - os: ubuntu:26.04
+            image: ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
     runs-on: ubuntu-latest
     # Backstop so a hung test script cannot burn the 6h GitHub default.
     timeout-minutes: 40
     container:
-      image: ${{ matrix.os }}
+      image: ${{ matrix.image }}
       volumes:
         - ${{ contains('amazonlinux:2 ubuntu:16.04 ubuntu:18.04', matrix.os) && '/node20217:/node20217:rw,rshared' || ' ' }}
         - ${{ contains('amazonlinux:2 ubuntu:16.04 ubuntu:18.04', matrix.os) && '/node20217:/__e/node20:ro,rshared' || ' ' }}
