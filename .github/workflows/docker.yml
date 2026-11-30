@@ -37,17 +37,17 @@ jobs:
           - s390x
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0  # for correct image labeling via `git describe --tags`
           persist-credentials: false
       # TODO: Try remove once `moby/buildkit` image upgrades its default QEMU version.
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-qemu-action@v4.4.0
+      - uses: docker/setup-buildx-action@v4.4.1
 
       - name: Detect correct Git ref for image build
         id: git
-        uses: actions/github-script@v9
+        uses: actions/github-script@v9.0.0
         with:
           script: |
             let out = {ref: 'HEAD', ver: ''};
@@ -74,7 +74,7 @@ jobs:
       - run: make docker.tar to-file=.cache/image.tar
                   tags=build-${{ github.run_number }}-${{ matrix.dist }}-${{ matrix.arch }}
         working-directory: docker/coturn/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ matrix.dist }}-${{ matrix.arch }}-${{ github.run_number }}
           path: docker/coturn/.cache/image.tar
@@ -93,14 +93,14 @@ jobs:
              || github.ref == 'refs/heads/master') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
         if: ${{ startsWith(github.ref, 'refs/tags/') }}
 
       - name: Parse semver versions from Git tag
         id: semver
-        uses: actions-ecosystem/action-regex-match@v2
+        uses: actions-ecosystem/action-regex-match@v2.0.2
         with:
           text: ${{ github.ref }}
           regex: '^refs/tags/docker/(((([0-9]+)\.[0-9]+)\.[0-9]+)-(.+))$'
@@ -140,16 +140,16 @@ jobs:
             arch: s390x
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-qemu-action@v4.4.0
       - run: make npm.install
         working-directory: docker/coturn/
 
       - name: Detect correct Git version for image tests
         id: git
-        uses: actions/github-script@v9
+        uses: actions/github-script@v9.0.0
         with:
           script: |
             let out = {ref: 'HEAD', ver: ''};
@@ -159,7 +159,7 @@ jobs:
             }
             return out;
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: ${{ matrix.dist }}-${{ matrix.arch }}-${{ github.run_number }}
           path: docker/coturn/.cache/
@@ -197,19 +197,19 @@ jobs:
       contents: read
       packages: write  # push to ghcr.io with the job token
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
       - name: Parse Docker image name from Git repository name
         id: image
-        uses: actions-ecosystem/action-regex-match@v2
+        uses: actions-ecosystem/action-regex-match@v2.0.2
         with:
           text: ${{ github.repository }}
           regex: '^${{ github.repository_owner }}/(.+)$'
       - name: Parse semver versions from Git tag
         id: semver
-        uses: actions-ecosystem/action-regex-match@v2
+        uses: actions-ecosystem/action-regex-match@v2.0.2
         with:
           text: ${{ github.ref }}
           regex: '^refs/tags/docker/(((([0-9]+)\.[0-9]+)\.[0-9]+)-(.+))$'
@@ -221,7 +221,7 @@ jobs:
                         ||     'edge' }}-${{ matrix.dist }}"
              >> $GITHUB_OUTPUT
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8.0.2
         with:
           path: docker/coturn/.cache/
 
@@ -311,13 +311,13 @@ jobs:
     permissions:
       contents: write  # create the GitHub release
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
       - name: Parse semver versions from Git tag
         id: semver
-        uses: actions-ecosystem/action-regex-match@v2
+        uses: actions-ecosystem/action-regex-match@v2.0.2
         with:
           text: ${{ github.ref }}
           regex: '^refs/tags/docker/(((([0-9]+)\.[0-9]+)\.[0-9]+)-(.+))$'
@@ -329,7 +329,7 @@ jobs:
         working-directory: docker/coturn/
 
       - name: Create GitHub release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@v3.0.5
         with:
           name: docker/${{ steps.semver.outputs.group1 }}
           body: |

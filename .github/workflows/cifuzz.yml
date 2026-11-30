@@ -20,7 +20,7 @@ jobs:
       matrix: 
         sanitizer: ["address", "memory", "undefined"]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
@@ -42,7 +42,7 @@ jobs:
           output-sarif: true
 
       - name: upload crash
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ matrix.sanitizer }}_artifacts
           path: ./out/artifacts
