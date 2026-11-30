@@ -40,6 +40,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # for correct image labeling via `git describe --tags`
+          persist-credentials: false
       # TODO: Try remove once `moby/buildkit` image upgrades its default QEMU version.
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
@@ -93,6 +94,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
         if: ${{ startsWith(github.ref, 'refs/tags/') }}
 
       - name: Parse semver versions from Git tag
@@ -138,6 +141,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: docker/setup-qemu-action@v4
       - run: make npm.install
         working-directory: docker/coturn/
@@ -193,6 +198,8 @@ jobs:
       packages: write  # push to ghcr.io with the job token
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Parse Docker image name from Git repository name
         id: image
@@ -305,6 +312,8 @@ jobs:
       contents: write  # create the GitHub release
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Parse semver versions from Git tag
         id: semver

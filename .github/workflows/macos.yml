@@ -26,6 +26,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Relink `python` package in `brew`
         # Unlink and re-link to prevent errors when GitHub `macos` runner images
@@ -99,6 +101,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Relink `python` package in `brew`
         # Unlink and re-link to prevent errors when GitHub `macos` runner images

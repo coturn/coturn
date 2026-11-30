@@ -52,6 +52,8 @@ jobs:
         if: ${{ contains('amazonlinux:2 ubuntu:16.04 ubuntu:18.04', matrix.os) }}
 
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install `apt` dependencies
         # Set env variable or otherwise `tzdata` package requires interaction.

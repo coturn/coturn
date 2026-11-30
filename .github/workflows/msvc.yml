@@ -42,6 +42,8 @@ jobs:
       security-events: write  # required for all CodeQL to report detected outcomes
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Create directories
         run: |
@@ -116,6 +118,8 @@ jobs:
         shell: cmd
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install NSIS for packaging
         uses: repolevedavaj/install-nsis@v1.3.0
