@@ -293,7 +293,10 @@ static MYSQL *get_mydb_connection(void) {
         }
 
         if (turn_params.secret_key_file[0]) {
-          co->password = decryptPassword(co->password, turn_params.secret_key);
+          /* decryptPassword() returns a new string; the parsed one is ours to free. */
+          char *decrypted = decryptPassword(co->password, turn_params.secret_key);
+          free(co->password);
+          co->password = decrypted;
         }
 
         MYSQL *conn = mysql_real_connect(mydbconnection, co->host, co->user, co->password, co->dbname, co->port, NULL,
