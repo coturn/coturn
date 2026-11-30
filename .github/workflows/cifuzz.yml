@@ -21,6 +21,8 @@ jobs:
         sanitizer: ["address", "memory", "undefined"]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: build fuzzers (${{ matrix.sanitizer }})
         id: build

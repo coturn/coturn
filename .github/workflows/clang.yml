@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         uses: ./.github/workflows/actions/ubuntu-build-deps
@@ -56,6 +58,8 @@ jobs:
       ASAN_OPTIONS: strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1:detect_leaks=0:detect_invalid_pointer_pairs=1:halt_on_error=0
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         uses: ./.github/workflows/actions/ubuntu-build-deps
@@ -93,6 +97,8 @@ jobs:
         config: ["Release"]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         uses: ./.github/workflows/actions/ubuntu-build-deps

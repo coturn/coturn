@@ -25,6 +25,8 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         uses: ./.github/workflows/actions/ubuntu-build-deps
