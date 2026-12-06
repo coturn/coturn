@@ -4052,7 +4052,47 @@ static void adjust_key_file_names(void) {
     adjust_key_file_name(turn_params.dh_file, "DH key", 0);
   }
 }
-static EVP_PKEY *get_dh566(void) {
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L && !defined(LIBRESSL_VERSION_NUMBER)
+typedef EVP_PKEY turn_dh_params;
+
+static turn_dh_params *turn_dh_params_new(BIGNUM *p, BIGNUM *g) {
+  OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
+  OSSL_PARAM_BLD_push_BN(bld, "p", p);
+  OSSL_PARAM_BLD_push_BN(bld, "g", g);
+  OSSL_PARAM *params = OSSL_PARAM_BLD_to_param(bld);
+  OSSL_PARAM_BLD_free(bld);
+  BN_free(p);
+  BN_free(g);
+
+  EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_name(NULL, "DH", NULL);
+  EVP_PKEY *pkey = NULL;
+  EVP_PKEY_fromdata_init(pctx);
+  EVP_PKEY_fromdata(pctx, &pkey, EVP_PKEY_KEY_PARAMETERS, params);
+  EVP_PKEY_CTX_free(pctx);
+  OSSL_PARAM_free(params);
+  return pkey;
+}
+#else
+typedef DH turn_dh_params;
+
+static turn_dh_params *turn_dh_params_new(BIGNUM *p, BIGNUM *g) {
+  DH *dh = DH_new();
+  if (dh == NULL) {
+    BN_free(p);
+    BN_free(g);
+    return NULL;
+  }
+  if (DH_set0_pqg(dh, p, g, NULL) != 1) {
+    DH_free(dh);
+    BN_free(p);
+    BN_free(g);
+    return NULL;
+  }
+  return dh;
+}
+#endif
+
+static turn_dh_params *get_dh566(void) {
 
   unsigned char dh566_p[] = {0x36, 0x53, 0xA8, 0x9C, 0x3C, 0xF1, 0xD1, 0x1B, 0x2D, 0xA2, 0x64, 0xDE, 0x59, 0x3B, 0xE3,
                              0x8C, 0x27, 0x74, 0xC2, 0xBE, 0x9B, 0x6D, 0x56, 0xE7, 0xDF, 0xFF, 0x67, 0x6A, 0xD2, 0x0C,
@@ -4075,24 +4115,10 @@ static EVP_PKEY *get_dh566(void) {
     return NULL;
   }
 
-  OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
-  OSSL_PARAM_BLD_push_BN(bld, "p", p);
-  OSSL_PARAM_BLD_push_BN(bld, "g", g);
-  OSSL_PARAM *params = OSSL_PARAM_BLD_to_param(bld);
-  OSSL_PARAM_BLD_free(bld);
-  BN_free(p);
-  BN_free(g);
-
-  EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_name(NULL, "DH", NULL);
-  EVP_PKEY *pkey = NULL;
-  EVP_PKEY_fromdata_init(pctx);
-  EVP_PKEY_fromdata(pctx, &pkey, EVP_PKEY_KEY_PARAMETERS, params);
-  EVP_PKEY_CTX_free(pctx);
-  OSSL_PARAM_free(params);
-  return pkey;
+  return turn_dh_params_new(p, g);
 }
 
-static EVP_PKEY *get_dh1066(void) {
+static turn_dh_params *get_dh1066(void) {
 
   unsigned char dh1066_p[] = {0x02, 0x0E, 0x26, 0x6F, 0xAA, 0x9F, 0xA8, 0xE5, 0x3F, 0x70, 0x88, 0xF1, 0xA9, 0x29, 0xAE,
                               0x1A, 0x2B, 0xA8, 0x2F, 0xE8, 0xE5, 0x0E, 0x81, 0x78, 0xD7, 0x12, 0x41, 0xDC, 0xE2, 0xD5,
@@ -4120,24 +4146,10 @@ static EVP_PKEY *get_dh1066(void) {
     return NULL;
   }
 
-  OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
-  OSSL_PARAM_BLD_push_BN(bld, "p", p);
-  OSSL_PARAM_BLD_push_BN(bld, "g", g);
-  OSSL_PARAM *params = OSSL_PARAM_BLD_to_param(bld);
-  OSSL_PARAM_BLD_free(bld);
-  BN_free(p);
-  BN_free(g);
-
-  EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_name(NULL, "DH", NULL);
-  EVP_PKEY *pkey = NULL;
-  EVP_PKEY_fromdata_init(pctx);
-  EVP_PKEY_fromdata(pctx, &pkey, EVP_PKEY_KEY_PARAMETERS, params);
-  EVP_PKEY_CTX_free(pctx);
-  OSSL_PARAM_free(params);
-  return pkey;
+  return turn_dh_params_new(p, g);
 }
 
-static EVP_PKEY *get_dh2066(void) {
+static turn_dh_params *get_dh2066(void) {
 
   unsigned char dh2066_p[] = {
       0x03, 0x31, 0x77, 0x20, 0x58, 0xA6, 0x69, 0xA3, 0x9D, 0x2D, 0x5E, 0xE0, 0x5C, 0x46, 0x82, 0x0F, 0x9E, 0x80, 0xF0,
@@ -4174,21 +4186,7 @@ static EVP_PKEY *get_dh2066(void) {
     return NULL;
   }
 
-  OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
-  OSSL_PARAM_BLD_push_BN(bld, "p", p);
-  OSSL_PARAM_BLD_push_BN(bld, "g", g);
-  OSSL_PARAM *params = OSSL_PARAM_BLD_to_param(bld);
-  OSSL_PARAM_BLD_free(bld);
-  BN_free(p);
-  BN_free(g);
-
-  EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_name(NULL, "DH", NULL);
-  EVP_PKEY *pkey = NULL;
-  EVP_PKEY_fromdata_init(pctx);
-  EVP_PKEY_fromdata(pctx, &pkey, EVP_PKEY_KEY_PARAMETERS, params);
-  EVP_PKEY_CTX_free(pctx);
-  OSSL_PARAM_free(params);
-  return pkey;
+  return turn_dh_params_new(p, g);
 }
 
 static int pem_password_func(char *buf, int size, int rwflag, void *password) {
@@ -4342,12 +4340,13 @@ static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *metho
 
   { // DH algorithms:
 
-    EVP_PKEY *dh = NULL;
+    turn_dh_params *dh = NULL;
     if (turn_params.dh_file[0]) {
       FILE *paramfile = fopen(turn_params.dh_file, "r");
       if (!paramfile) {
         TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open DH file: %s\n", strerror(errno));
       } else {
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L && !defined(LIBRESSL_VERSION_NUMBER)
         OSSL_DECODER_CTX *dctx =
             OSSL_DECODER_CTX_new_for_pkey(&dh, "PEM", NULL, "DH", EVP_PKEY_KEY_PARAMETERS, NULL, NULL);
         if (dctx) {
@@ -4356,6 +4355,9 @@ static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *metho
           }
           OSSL_DECODER_CTX_free(dctx);
         }
+#else
+        dh = PEM_read_DHparams(paramfile, NULL, NULL, NULL);
+#endif
         fclose(paramfile);
         if (dh) {
           turn_params.dh_key_size = DH_CUSTOM;
@@ -4377,11 +4379,19 @@ static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *metho
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: cannot allocate DH suite\n", __FUNCTION__);
       err = 1;
     } else {
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L && !defined(LIBRESSL_VERSION_NUMBER)
       if (1 != SSL_CTX_set0_tmp_dh_pkey(ctx, dh)) {
         TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: cannot set DH\n", __FUNCTION__);
         err = 1;
       }
       // No EVP_PKEY_free: SSL_CTX_set0_tmp_dh_pkey always takes ownership
+#else
+      if (1 != SSL_CTX_set_tmp_dh(ctx, dh)) {
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: cannot set DH\n", __FUNCTION__);
+        err = 1;
+      }
+      DH_free(dh);
+#endif
     }
   }
 
