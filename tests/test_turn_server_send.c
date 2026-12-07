@@ -968,6 +968,89 @@ static void test_same_origin_realm_preserves_cached_credentials(void) {
   check_allocate_credentials(SESSION_REALM, session_key, 0);
 }
 
+#define MAPPED_ORIGIN "https://mapped.example:443"
+
+int get_realm_options_by_origin(char *origin, realm_options_t *options) {
+  const bool mapped = strcmp(origin, MAPPED_ORIGIN) == 0;
+  memset(options, 0, sizeof(*options));
+  snprintf(options->name, sizeof(options->name), "%s", mapped ? SESSION_REALM : "default");
+  return mapped;
+}
+
+static char quota_realm[STUN_MAX_REALM_SIZE + 1];
+
+static int record_quota_realm(uint8_t *username, int oauth, uint8_t *realm) {
+  UNUSED_ARG(username);
+  UNUSED_ARG(oauth);
+  snprintf(quota_realm, sizeof(quota_realm), "%s", (char *)realm);
+  return -1; /* Stop after the authenticated allocation reaches the quota check. */
+}
+
+static void begin_origin_allocate(void) {
+  authenticate_session();
+  static bool disabled = false;
+  static vint max_lifetime = 600;
+  server.stun_only = &disabled;
+  server.mobility = &disabled;
+  server.no_udp_relay = &disabled;
+  server.max_allocate_lifetime = &max_lifetime;
+  server.chquotacb = record_quota_realm;
+  quota_realm[0] = 0;
+  set_allocation_valid(&ss.alloc, false);
+  msg_begin(STUN_METHOD_ALLOCATE, false);
+  const uint8_t transport[] = {IPPROTO_UDP, 0, 0, 0};
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_REQUESTED_TRANSPORT, transport, 4));
+}
+
+static void finish_origin_allocate(void) {
+  TEST_ASSERT_TRUE(turn_attr_add_integrity_by_key_len_str(
+      test_nbh.buf, &msg_len, (const uint8_t *)SESSION_USER, (const uint8_t *)SESSION_REALM, ss.hmackey,
+      turn_session_hmackey_size(&server, &ss), ss.nonce, SHATYPE_DEFAULT));
+  msg_finish();
+}
+
+static void replay_origin_allocate(void) {
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  int response = 0;
+  handle_turn_command(&server, &ss, &in_buffer, &response_nbh, &response, 0);
+  TEST_ASSERT_TRUE(ss.origin_set);
+  TEST_ASSERT_TRUE(response);
+}
+
+static void test_allocate_selects_final_mapped_origin_before_invalidating(void) {
+  begin_origin_allocate();
+  const char unmapped[] = "https://unknown.example";
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN, (const uint8_t *)unmapped,
+                                     sizeof(unmapped) - 1));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN, (const uint8_t *)MAPPED_ORIGIN,
+                                     sizeof(MAPPED_ORIGIN) - 1));
+  finish_origin_allocate();
+  replay_origin_allocate();
+  TEST_ASSERT_EQUAL_STRING(MAPPED_ORIGIN, ss.origin);
+  TEST_ASSERT_EQUAL_STRING(SESSION_REALM, quota_realm);
+}
+
+static void test_allocate_replay_uses_validated_oauth_realm_for_quota(void) {
+  begin_origin_allocate();
+  server.oauth = ss.oauth = 1;
+  ss.oauth_expiration_time = time(NULL) + 600;
+  const uint8_t token[] = {1, 2, 3};
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_OAUTH_ACCESS_TOKEN, token, sizeof(token)));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN, (const uint8_t *)MAPPED_ORIGIN,
+                                     sizeof(MAPPED_ORIGIN) - 1));
+  finish_origin_allocate();
+
+  /* The first pass selected the origin. The callback then installed the token key's realm. */
+  snprintf(ss.origin, sizeof(ss.origin), "%s", MAPPED_ORIGIN);
+  snprintf(ss.realm_options.name, sizeof(ss.realm_options.name), "%s", OTHER_REALM);
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &ss.oauth_lookup_tid);
+  TEST_ASSERT_TRUE(oauth_token_hash(&test_nbh, ss.oauth_lookup_token_hash));
+  ss.oauth_lookup_done = ss.oauth_lookup_success = true;
+  replay_origin_allocate();
+  TEST_ASSERT_FALSE(ss.oauth_lookup_done);
+  TEST_ASSERT_EQUAL_STRING(OTHER_REALM, quota_realm);
+}
+
 /* Harness sanity: a ConnectionBind in the allocation's realm, signed with the
  * allocation's key, authenticates and leaves the session's realm alone. */
 static void test_connection_bind_in_the_allocations_realm_authenticates(void) {
@@ -1234,6 +1317,8 @@ int main(void) {
   RUN_TEST(test_channel_bind_without_a_valid_allocation_reports_mismatch);
   RUN_TEST(test_channel_bind_uses_first_of_duplicate_peer_addresses);
   RUN_TEST(test_channel_bind_permits_only_the_first_peer);
+  RUN_TEST(test_allocate_selects_final_mapped_origin_before_invalidating);
+  RUN_TEST(test_allocate_replay_uses_validated_oauth_realm_for_quota);
   RUN_TEST(test_origin_realm_change_discards_cached_credentials);
   RUN_TEST(test_same_origin_realm_preserves_cached_credentials);
   RUN_TEST(test_connection_bind_in_the_allocations_realm_authenticates);

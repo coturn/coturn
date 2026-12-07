@@ -4186,9 +4186,8 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
         }
       }
 
-      /* get the initial origin value */
-      if (!err_code && !(ss->origin_set) && (method == STUN_METHOD_ALLOCATE)) {
-
+      if (!err_code && !ss->origin_set && method == STUN_METHOD_ALLOCATE) {
+        realm_options_t options = ss->realm_options;
         stun_attr_ref sar = stun_attr_get_first_str(ioa_network_buffer_data(in_buffer->nbh),
                                                     ioa_network_buffer_get_size(in_buffer->nbh));
 
@@ -4210,13 +4209,18 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
               strncpy(ss->origin, corigin, STUN_MAX_ORIGIN_SIZE);
               free(corigin);
               free(o);
-              realm_options_t options;
               origin_found = get_realm_options_by_origin(ss->origin, &options);
-              apply_origin_realm(ss, &options);
             }
           }
           sar = stun_attr_get_next_covered_str(ioa_network_buffer_data(in_buffer->nbh),
                                                ioa_network_buffer_get_size(in_buffer->nbh), sar);
+        }
+        /* The lookup callback may have installed an OAuth key scoped to a
+         * different realm. Preserve that pair only on replay of this request. */
+        const bool oauth_replay = !can_resume && ss->oauth && ss->oauth_lookup_success &&
+                                  oauth_lookup_matches_request(ss, &tid, in_buffer->nbh);
+        if (!oauth_replay) {
+          apply_origin_realm(ss, &options);
         }
         /* Note: ss->origin_set is intentionally NOT committed here. We pin the origin only
            after the request's MESSAGE-INTEGRITY validates (see post-auth block below). An
