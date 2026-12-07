@@ -18,6 +18,22 @@ if [ ! -f $BINDIR/turnserver ]; then
     BINDIR="../build/bin"
 fi
 
+# An inverted relay port range must be refused at startup: accepting it leaves a
+# NULL port pool that the first relay allocation locks through.
+REVERSED_LOG="/tmp/run_tests_conf.$$.reversed.log"
+echo 'Checking that --min-port > --max-port is refused at startup'
+if "$BINDIR/turnserver" --min-port=65535 --max-port=1 --realm=north.gov \
+    --listening-ip=127.0.0.1 --relay-ip=127.0.0.1 --no-tls --no-cli > "$REVERSED_LOG" 2>&1; then
+    echo "FAIL: turnserver accepted --min-port=65535 --max-port=1"
+    exit 1
+fi
+if ! grep -q "must not be greater than" "$REVERSED_LOG"; then
+    echo "FAIL: no CONFIG ERROR for an inverted relay port range"
+    cat "$REVERSED_LOG"
+    exit 1
+fi
+rm -f "$REVERSED_LOG"
+
 # Bound the client where a timeout tool exists. A stock macOS runner has
 # neither `timeout` nor `gtimeout` and never hits the Linux/TSan loadgen
 # livelock this guards; its job timeout-minutes is the backstop.
