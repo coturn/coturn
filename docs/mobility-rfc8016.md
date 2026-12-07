@@ -124,10 +124,10 @@ transition partner when either side is torn down.
 
 ### Note on quota
 
-During the (sub-second in practice, ≤30 s worst case) transition both sessions
-hold one quota unit for the same user; the pending session's unit is released
-when it is torn down at promotion/abort. This transient over-count is bounded by
-the deadline and is not persistent.
+Only the allocation session holds a quota unit. The resuming session is never
+charged, so a legitimate resume cannot be rejected for double-counting under
+`--user-quota` / `--total-quota`, and the allocation keeps the identity it was
+charged under even if the resumed session presents a rotated OAuth key id.
 
 ## Change 2 — Error-code conformance
 

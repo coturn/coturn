@@ -30,6 +30,8 @@ REALM = 0x0014
 NONCE = 0x0015
 MESSAGE_INTEGRITY = 0x0008
 LIFETIME = 0x000D
+MOBILITY_TICKET = 0x8030
+UDP_RELAY = b"\x11\0\0\0"
 
 
 def attribute(kind, value):
@@ -77,16 +79,17 @@ def token(oauth_bin, key, lifetime, timestamp=None, kid=KID, mac_key=MAC_KEY):
     return base64.b64decode(json.loads(result.stdout)["access_token"])
 
 
-def challenge(address):
+def challenge(address, method=0x0003, extra=None):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("127.0.0.1", 0))
     sock.connect(address)
     sock.settimeout(2)
+    attributes = [(0x0019, b"\x11\0\0\0")] if extra is None else list(extra)
     for _ in range(20):
         try:
-            code, attrs = response(sock, 0x0003, [(0x0019, b"\x11\0\0\0")])
+            code, attrs = response(sock, method, attributes)
             if code != 401:
-                raise AssertionError(f"expected Allocate challenge, got {code}")
+                raise AssertionError(f"expected auth challenge, got {code}")
             return sock, attrs[REALM], attrs[NONCE]
         except (socket.timeout, ConnectionRefusedError):
             time.sleep(0.1)
@@ -180,6 +183,95 @@ def test_user_quota(bindir, repo):
                     server.wait()
 
 
+def test_mobility_quota_rotation(bindir, repo):
+    """A mobility handoff must not release the charge taken by the allocation.
+
+    The resumed session may present a newer token whose key id is already at its
+    quota; re-charging it during the handoff used to drop the original charge and
+    leave the live allocation uncounted.
+    """
+    with tempfile.TemporaryDirectory(prefix="coturn-oauth-mobility-") as tmp:
+        tmp = Path(tmp)
+        db = tmp / "turn.db"
+        with sqlite3.connect(db) as conn:
+            conn.executescript((repo / "turndb/schema.sql").read_text())
+            conn.execute("INSERT INTO oauth_key VALUES (?, ?, 1, 4000000000, 'A256GCM', ?)",
+                         (KID.decode(), base64.b64encode(AS_RS_KEY).decode(), SERVER_NAME))
+            conn.execute("INSERT INTO oauth_key VALUES (?, ?, 1, 4000000000, 'A256GCM', ?)",
+                         (KID2.decode(), base64.b64encode(AS_RS_KEY2).decode(), SERVER_NAME))
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        command = [str(bindir / "turnserver"), "--oauth", "--lt-cred-mech", "--mobility",
+                   f"--server-name={SERVER_NAME}", f"--realm={SERVER_NAME}", f"--db={db}",
+                   "--user-quota=1", "--total-quota=0",
+                   "--listening-ip=127.0.0.1", "--relay-ip=127.0.0.1", f"--listening-port={port}",
+                   "--no-tls", "--cli=false", "--stateless-nonce=false", "--log-file=stdout", "-f", "-v"]
+        log_path = tmp / "turnserver.log"
+        with log_path.open("w+") as log:
+            server = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+            sockets = []
+            try:
+                token_a = token(bindir / "turnutils_oauth", AS_RS_KEY, 300)
+                token_b = token(bindir / "turnutils_oauth", AS_RS_KEY2, 300, kid=KID2, mac_key=MAC_KEY2)
+
+                first, realm, nonce = challenge(("127.0.0.1", port))
+                sockets.append(first)
+                code, attrs = authenticated(first, 0x0003, realm, nonce, token_a,
+                                            [(0x0019, UDP_RELAY), (MOBILITY_TICKET, b"")])
+                expect(0, code, "mobility OAuth Allocate under key id A")
+                ticket = attrs.get(MOBILITY_TICKET)
+                if not ticket:
+                    raise AssertionError("no MOBILITY-TICKET on the mobility Allocate")
+
+                # Fill key id B's bucket so the handoff cannot re-charge it.
+                second, second_realm, second_nonce = challenge(("127.0.0.1", port))
+                sockets.append(second)
+                code, _ = authenticated(second, 0x0003, second_realm, second_nonce, token_b,
+                                        [(0x0019, UDP_RELAY)], kid=KID2, mac_key=MAC_KEY2)
+                expect(0, code, "OAuth Allocate under key id B")
+
+                # Resume the allocation from a fresh 5-tuple with B's token. The
+                # server adopts the allocation's nonce and key before verifying
+                # the request, so it has to present the allocation's nonce.
+                resume_sock, _, _ = challenge(("127.0.0.1", port), method=0x0004,
+                                              extra=[(MOBILITY_TICKET, ticket)])
+                sockets.append(resume_sock)
+                code, _ = authenticated(resume_sock, 0x0004, realm, nonce, token_b,
+                                        [(MOBILITY_TICKET, ticket), (LIFETIME, struct.pack("!I", 600))],
+                                        kid=KID2, mac_key=MAC_KEY2)
+                expect(0, code, "mobility resume with a rotated key id")
+
+                # The first packet on the new path promotes the allocation onto
+                # it; a non-promoted pending session cannot answer a plain Refresh.
+                code, _ = authenticated(resume_sock, 0x0004, realm, nonce, token_b,
+                                        [(LIFETIME, struct.pack("!I", 600))], kid=KID2, mac_key=MAC_KEY2)
+                expect(0, code, "Refresh after the mobility handoff")
+
+                # The allocation was charged under A and must stay charged there.
+                third, third_realm, third_nonce = challenge(("127.0.0.1", port))
+                sockets.append(third)
+                code, _ = authenticated(third, 0x0003, third_realm, third_nonce, token_a,
+                                        [(0x0019, UDP_RELAY)])
+                expect(486, code, "second OAuth Allocate under key id A after the handoff")
+                print("OAuth mobility user-quota regression checks passed")
+            except Exception:
+                log.flush()
+                output = log_path.read_text()
+                print(output[:2000] + output[-2000:])
+                raise
+            finally:
+                for sock in sockets:
+                    sock.close()
+                server.terminate()
+                try:
+                    server.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+                    server.wait()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bindir", type=Path, default=Path(__file__).resolve().parents[1] / "build/bin")
@@ -188,6 +280,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     if args.quota_only:
         test_user_quota(args.bindir, repo)
+        test_mobility_quota_rotation(args.bindir, repo)
         return
     with tempfile.TemporaryDirectory(prefix="coturn-oauth-") as tmp:
         tmp = Path(tmp)
@@ -293,6 +386,7 @@ def main():
                     server.wait()
 
     test_user_quota(args.bindir, repo)
+    test_mobility_quota_rotation(args.bindir, repo)
 
 
 if __name__ == "__main__":
