@@ -168,36 +168,39 @@ int turnports_allocate(turnports *tp) {
 
   int port = -1;
 
+  /* turnports_create() returns NULL for an inverted range; do not take the lock
+   * through a NULL pool. */
+  if (!tp) {
+    return -1;
+  }
+
   TURN_MUTEX_LOCK(&tp->mutex);
 
-  if (tp) {
+  while (1) {
 
-    while (1) {
-
-      if ((tp->high - tp->low) == 0) {
-        TURN_MUTEX_UNLOCK(&tp->mutex);
-        return -1;
-      }
-
-      const int position = (uint16_t)(tp->low & 0x0000FFFF);
-
-      port = (int)tp->ports[position];
-      if (port < (int)(tp->range_start) || port > ((int)(tp->range_stop))) {
-        TURN_MUTEX_UNLOCK(&tp->mutex);
-        return -1;
-      }
-      if (is_taken(tp->status[port])) {
-        ++(tp->low);
-        continue;
-      }
-      if (tp->status[port] != tp->low) {
-        ++(tp->low);
-        continue;
-      }
-      tp->status[port] = TPS_TAKEN_SINGLE;
-      ++(tp->low);
-      break;
+    if ((tp->high - tp->low) == 0) {
+      TURN_MUTEX_UNLOCK(&tp->mutex);
+      return -1;
     }
+
+    const int position = (uint16_t)(tp->low & 0x0000FFFF);
+
+    port = (int)tp->ports[position];
+    if (port < (int)(tp->range_start) || port > ((int)(tp->range_stop))) {
+      TURN_MUTEX_UNLOCK(&tp->mutex);
+      return -1;
+    }
+    if (is_taken(tp->status[port])) {
+      ++(tp->low);
+      continue;
+    }
+    if (tp->status[port] != tp->low) {
+      ++(tp->low);
+      continue;
+    }
+    tp->status[port] = TPS_TAKEN_SINGLE;
+    ++(tp->low);
+    break;
   }
 
   TURN_MUTEX_UNLOCK(&tp->mutex);
@@ -206,8 +209,12 @@ int turnports_allocate(turnports *tp) {
 }
 
 void turnports_release(turnports *tp, uint16_t port) {
+  if (!tp) {
+    return;
+  }
+
   TURN_MUTEX_LOCK(&tp->mutex);
-  if (tp && port >= tp->range_start && port <= tp->range_stop) {
+  if (port >= tp->range_start && port <= tp->range_stop) {
     const uint16_t position = (uint16_t)(tp->high & 0x0000FFFF);
     if (is_taken(tp->status[port])) {
       tp->status[port] = tp->high;
@@ -219,44 +226,47 @@ void turnports_release(turnports *tp, uint16_t port) {
 }
 
 int turnports_allocate_even(turnports *tp, int allocate_rtcp, uint64_t *reservation_token) {
-  if (tp) {
-    TURN_MUTEX_LOCK(&tp->mutex);
-    const uint16_t size = turnports_size(tp);
-    if (size > 1) {
-      uint16_t i = 0;
-      for (i = 0; i < size; i++) {
-        const int port = turnports_allocate(tp);
-        if (port < 0) {
-          /* No port available: -1 must not be re-released as (uint16_t)65535. */
-          break;
-        }
-        if (port & 0x00000001) {
+  if (!tp) {
+    return -1;
+  }
+
+  TURN_MUTEX_LOCK(&tp->mutex);
+
+  const uint16_t size = turnports_size(tp);
+  if (size > 1) {
+    uint16_t i = 0;
+    for (i = 0; i < size; i++) {
+      const int port = turnports_allocate(tp);
+      if (port < 0) {
+        /* No port available: -1 must not be re-released as (uint16_t)65535. */
+        break;
+      }
+      if (port & 0x00000001) {
+        turnports_release(tp, port);
+      } else if (!allocate_rtcp) {
+        /* RFC 8656 Section 14.6: with the EVEN-PORT R bit clear only the even
+         * port is requested, so the sibling must stay in the pool — reserving
+         * it here would leak it, as no RTCP socket is ever bound to release it. */
+        TURN_MUTEX_UNLOCK(&tp->mutex);
+        return port;
+      } else {
+        const int rtcp_port = port + 1;
+        if (rtcp_port > tp->range_stop) {
           turnports_release(tp, port);
-        } else if (!allocate_rtcp) {
-          /* RFC 8656 Section 14.6: with the EVEN-PORT R bit clear only the even
-           * port is requested, so the sibling must stay in the pool — reserving
-           * it here would leak it, as no RTCP socket is ever bound to release it. */
+        } else if (!turnports_is_available(tp, rtcp_port)) {
+          turnports_release(tp, port);
+        } else {
+          tp->status[port] = TPS_TAKEN_EVEN;
+          tp->status[rtcp_port] = TPS_TAKEN_ODD;
+          if (reservation_token) {
+            uint16_t *v16 = (uint16_t *)reservation_token;
+            uint32_t *v32 = (uint32_t *)reservation_token;
+            v16[0] = (uint16_t)(tp->ports[(uint16_t)(tp->low & 0x0000FFFF)]);
+            v16[1] = (uint16_t)(tp->ports[(uint16_t)(tp->high & 0x0000FFFF)]);
+            v32[1] = (uint32_t)turn_random_number();
+          }
           TURN_MUTEX_UNLOCK(&tp->mutex);
           return port;
-        } else {
-          const int rtcp_port = port + 1;
-          if (rtcp_port > tp->range_stop) {
-            turnports_release(tp, port);
-          } else if (!turnports_is_available(tp, rtcp_port)) {
-            turnports_release(tp, port);
-          } else {
-            tp->status[port] = TPS_TAKEN_EVEN;
-            tp->status[rtcp_port] = TPS_TAKEN_ODD;
-            if (reservation_token) {
-              uint16_t *v16 = (uint16_t *)reservation_token;
-              uint32_t *v32 = (uint32_t *)reservation_token;
-              v16[0] = (uint16_t)(tp->ports[(uint16_t)(tp->low & 0x0000FFFF)]);
-              v16[1] = (uint16_t)(tp->ports[(uint16_t)(tp->high & 0x0000FFFF)]);
-              v32[1] = (uint32_t)turn_random_number();
-            }
-            TURN_MUTEX_UNLOCK(&tp->mutex);
-            return port;
-          }
         }
       }
     }
@@ -337,8 +347,11 @@ static turnports *turnipports_add(turnipports *tp, uint8_t transport, const ioa_
     addr_set_port(&ba, 0);
     TURN_MUTEX_LOCK((const turn_mutex *)&(tp->mutex));
     if (!ur_addr_map_get(get_map(tp, transport), &ba, &t)) {
-      t = (ur_addr_map_value_type)turnports_create(tp->sm, tp->start, tp->end);
-      ur_addr_map_put(get_map(tp, transport), &ba, t);
+      turnports *created = turnports_create(tp->sm, tp->start, tp->end);
+      if (created) {
+        t = (ur_addr_map_value_type)created;
+        ur_addr_map_put(get_map(tp, transport), &ba, t);
+      }
     }
     TURN_MUTEX_UNLOCK((const turn_mutex *)&(tp->mutex));
   }
