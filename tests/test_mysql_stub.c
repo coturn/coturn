@@ -41,9 +41,15 @@ static int g_row_pending;
 static char g_row_vals[MYSTUB_MAX][MYSTUB_STR];
 static MYSQL_BIND *g_result_binds;
 
+static int g_ping_fails;
+static int g_connects;
+
 static char g_myc_sentinel;
 static char g_stmt_sentinel;
 static char g_res_sentinel;
+
+void mystub_set_ping_fails(int fails) { g_ping_fails = fails; }
+int mystub_connects(void) { return g_connects; }
 
 void mystub_reset(void) {
   g_command[0] = 0;
@@ -90,7 +96,7 @@ MYSQL *mysql_init(MYSQL *mysql) {
 }
 int mysql_ping(MYSQL *mysql) {
   (void)mysql;
-  return 0;
+  return g_ping_fails;
 }
 void mysql_close(MYSQL *sock) { (void)sock; }
 MYSQL *mysql_real_connect(MYSQL *mysql, const char *host, const char *user, const char *passwd, const char *db,
@@ -102,6 +108,7 @@ MYSQL *mysql_real_connect(MYSQL *mysql, const char *host, const char *user, cons
   (void)port;
   (void)unix_socket;
   (void)clientflag;
+  g_connects++;
   return mysql;
 }
 int mysql_options(MYSQL *mysql, enum mysql_option option, const void *arg) {

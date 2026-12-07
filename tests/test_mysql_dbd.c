@@ -21,13 +21,20 @@
 #include "apputils.h"            /* oauth_key_data_raw */
 #include "dbdrivers/dbd_mysql.h" /* get_mysql_dbdriver */
 #include "dbdrivers/dbdriver.h"  /* turn_dbdriver_t */
+#include "mainrelay.h"           /* turn_params */
 #include "ns_turn_msg.h"         /* hmackey_t, password_t, get_hmackey_size, SHATYPE_DEFAULT */
 #include "userdb.h"              /* secrets_list_t */
 
 #include "test_mysql_stub.h"
 #include "test_sqlite_support.h" /* test_sqlite_support_init (shared relay stubs) */
 
+#include <stdio.h>
 #include <string.h>
+
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+#include <malloc.h> /* mallinfo2 */
+#define HAVE_MALLINFO2 1
+#endif
 
 static const turn_dbdriver_t *db;
 
@@ -205,6 +212,44 @@ static void test_sql_injection_neutralized(void) {
   TEST_ASSERT_NULL_MESSAGE(strstr(mystub_last_command(), "OR '1'='1"), "injection payload leaked into the SQL text");
 }
 
+/////////////////////////// connection ///////////////////////////
+
+/* With secret-key-file, each new connection decrypts the password from the
+ * connection string. The parsed (encrypted) copy must be freed along with the
+ * decrypted one: a server whose DB is down reconnects on every realm reload,
+ * so one leaked string per attempt grows without bound. */
+static void test_reconnect_with_secret_key_does_not_leak_password(void) {
+#ifdef HAVE_MALLINFO2
+  enum { RECONNECTS = 200 };
+  test_sqlite_support_init("host=localhost dbname=coturn user=turn password=c2VjcmV0cGFzc3dvcmQ=");
+  strncpy(turn_params.secret_key_file, "/nonexistent/aes.key", sizeof(turn_params.secret_key_file) - 1);
+  memcpy(turn_params.secret_key, "0123456789abcdef", 16);
+  mystub_set_ping_fails(1);
+
+  /* The first connection allocates the per-thread state; count from the second. */
+  db->del_user((uint8_t *)"alice", (uint8_t *)"north.gov");
+  const int connects = mystub_connects();
+  const size_t before = mallinfo2().uordblks;
+  for (int i = 0; i < RECONNECTS; i++) {
+    db->del_user((uint8_t *)"alice", (uint8_t *)"north.gov");
+  }
+  const size_t after = mallinfo2().uordblks;
+
+  mystub_set_ping_fails(0);
+  memset(turn_params.secret_key_file, 0, sizeof(turn_params.secret_key_file));
+  memset(turn_params.secret_key, 0, sizeof(turn_params.secret_key));
+  test_sqlite_support_init("host=localhost dbname=coturn");
+
+  TEST_ASSERT_EQUAL_INT_MESSAGE(RECONNECTS, mystub_connects() - connects, "each call should reconnect");
+  /* A leaked string is at least one heap chunk per reconnect. */
+  char msg[128];
+  snprintf(msg, sizeof(msg), "heap in use grew by %zu bytes over %d reconnects", after - before, (int)RECONNECTS);
+  TEST_ASSERT_TRUE_MESSAGE(after <= before || after - before < RECONNECTS * 8, msg);
+#else
+  TEST_IGNORE_MESSAGE("needs glibc mallinfo2() to measure the heap");
+#endif
+}
+
 int main(void) {
   test_sqlite_support_init("host=localhost dbname=coturn"); /* conninfo; mock ignores it */
   db = get_mysql_dbdriver();
@@ -226,5 +271,6 @@ int main(void) {
   RUN_TEST(test_get_admin_user_roundtrip);
   RUN_TEST(test_get_auth_secrets_roundtrip);
   RUN_TEST(test_sql_injection_neutralized);
+  RUN_TEST(test_reconnect_with_secret_key_does_not_leak_password);
   return UNITY_END();
 }
