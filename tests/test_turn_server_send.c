@@ -921,6 +921,53 @@ static int run_check_stun_auth(uint16_t method, int *message_integrity) {
   return err_code;
 }
 
+static void check_allocate_credentials(const char *realm, hmackey_t key, int expected_error) {
+  msg_begin(STUN_METHOD_ALLOCATE, false);
+  TEST_ASSERT_TRUE(stun_attr_add_integrity_by_key_str(test_nbh.buf, &msg_len, (const uint8_t *)SESSION_USER,
+                                                      (const uint8_t *)realm, key, ss.nonce, SHATYPE_DEFAULT));
+  msg_finish();
+  int integrity = 0;
+  TEST_ASSERT_EQUAL_INT(expected_error, run_check_stun_auth(STUN_METHOD_ALLOCATE, &integrity));
+  TEST_ASSERT_EQUAL_INT(expected_error == 0, integrity);
+}
+
+static void test_origin_realm_change_discards_cached_credentials(void) {
+  authenticate_session();
+  memset(ss.pwd, 'x', sizeof(ss.pwd));
+  realm_options_t options = ss.realm_options;
+  snprintf(options.name, sizeof(options.name), "%s", OTHER_REALM);
+  apply_origin_realm(&ss, &options);
+
+  hmackey_t empty_key = {0};
+  password_t empty_password = {0};
+  TEST_ASSERT_EQUAL_STRING(OTHER_REALM, ss.realm_options.name);
+  TEST_ASSERT_FALSE(ss.hmackey_set);
+  TEST_ASSERT_EQUAL_MEMORY(empty_key, ss.hmackey, sizeof(empty_key));
+  TEST_ASSERT_EQUAL_MEMORY(empty_password, ss.pwd, sizeof(empty_password));
+
+  check_allocate_credentials(OTHER_REALM, session_key, 401);
+
+  /* Model the credential lookup for the same username in the newly selected realm. */
+  hmackey_t new_key = {0};
+  TEST_ASSERT_TRUE(stun_produce_integrity_key_str((const uint8_t *)SESSION_USER, (const uint8_t *)OTHER_REALM,
+                                                  (const uint8_t *)"other-secret", new_key, SHATYPE_DEFAULT));
+  memcpy(ss.hmackey, new_key, sizeof(new_key));
+  ss.hmackey_set = 1;
+  check_allocate_credentials(OTHER_REALM, new_key, 0);
+}
+
+static void test_same_origin_realm_preserves_cached_credentials(void) {
+  authenticate_session();
+  realm_options_t options = ss.realm_options;
+  options.perf_options.total_quota = 7;
+  apply_origin_realm(&ss, &options);
+
+  TEST_ASSERT_TRUE(ss.hmackey_set);
+  TEST_ASSERT_EQUAL_MEMORY(session_key, ss.hmackey, sizeof(session_key));
+  TEST_ASSERT_EQUAL_INT(7, ss.realm_options.perf_options.total_quota);
+  check_allocate_credentials(SESSION_REALM, session_key, 0);
+}
+
 /* Harness sanity: a ConnectionBind in the allocation's realm, signed with the
  * allocation's key, authenticates and leaves the session's realm alone. */
 static void test_connection_bind_in_the_allocations_realm_authenticates(void) {
@@ -1187,6 +1234,8 @@ int main(void) {
   RUN_TEST(test_channel_bind_without_a_valid_allocation_reports_mismatch);
   RUN_TEST(test_channel_bind_uses_first_of_duplicate_peer_addresses);
   RUN_TEST(test_channel_bind_permits_only_the_first_peer);
+  RUN_TEST(test_origin_realm_change_discards_cached_credentials);
+  RUN_TEST(test_same_origin_realm_preserves_cached_credentials);
   RUN_TEST(test_connection_bind_in_the_allocations_realm_authenticates);
   RUN_TEST(test_connection_bind_rejects_a_realm_other_than_the_allocations);
   RUN_TEST(test_random_challenge_nonce_is_sixteen_lowercase_hex_chars);

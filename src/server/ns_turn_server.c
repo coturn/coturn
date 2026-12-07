@@ -4031,6 +4031,16 @@ static void set_alternate_server(turn_server_addrs_list_t *asl, const ioa_addr *
   }
 }
 
+static void apply_origin_realm(ts_ur_super_session *ss, const realm_options_t *options) {
+  if (strcmp(ss->realm_options.name, options->name) != 0) {
+    /* A cached credential can only authenticate requests in its original realm. */
+    ss->hmackey_set = 0;
+    memset(ss->hmackey, 0, sizeof(ss->hmackey));
+    memset(ss->pwd, 0, sizeof(ss->pwd));
+  }
+  ss->realm_options = *options;
+}
+
 static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss, ioa_net_data *in_buffer,
                                ioa_network_buffer_handle nbh, int *resp_constructed, int can_resume) {
 
@@ -4200,7 +4210,9 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
               strncpy(ss->origin, corigin, STUN_MAX_ORIGIN_SIZE);
               free(corigin);
               free(o);
-              origin_found = get_realm_options_by_origin(ss->origin, &(ss->realm_options));
+              realm_options_t options;
+              origin_found = get_realm_options_by_origin(ss->origin, &options);
+              apply_origin_realm(ss, &options);
             }
           }
           sar = stun_attr_get_next_covered_str(ioa_network_buffer_data(in_buffer->nbh),
