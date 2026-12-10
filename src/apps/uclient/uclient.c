@@ -1933,6 +1933,10 @@ static int client_shutdown(app_ur_session *elem) {
 
   elem->ctime = current_time;
 
+#if defined(__linux__)
+  /* The final Refresh (lifetime 0) may still be queued in this thread's send batch. */
+  uclient_tx_flush();
+#endif
   remove_all_from_ss(elem);
 
   if (clnet_verbose) {
