@@ -18,6 +18,13 @@ endfunction()
 
 coturn_add_test(test_ioaddr)
 coturn_add_test(test_stun_msg)
+
+# C++ wrapper over the STUN message API (src/client++/TurnMsgLib.h).
+add_executable(test_turnmsglib test_turnmsglib.cpp)
+target_include_directories(test_turnmsglib PRIVATE ../src/client++)
+target_link_libraries(test_turnmsglib PRIVATE turnclient unity)
+add_test(NAME test_turnmsglib COMMAND test_turnmsglib)
+list(APPEND COTURN_TEST_TARGETS test_turnmsglib)
 coturn_add_test(test_oauth_integrity)
 coturn_add_test(test_saslprep)
 coturn_add_test(test_stateless_nonce)
