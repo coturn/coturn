@@ -58,8 +58,6 @@ static void mongo_logger(mongoc_log_level_t log_level, const char *log_domain, c
 
   TURN_LOG_LEVEL l = TURN_LOG_LEVEL_INFO;
 
-  UNUSED_ARG(l);
-
   switch (log_level) {
   case MONGOC_LOG_LEVEL_ERROR:
     l = TURN_LOG_LEVEL_ERROR;
@@ -71,7 +69,10 @@ static void mongo_logger(mongoc_log_level_t log_level, const char *log_domain, c
     l = TURN_LOG_LEVEL_INFO;
     break;
   }
-  TURN_LOG_FUNC(l, "%s\n", message);
+  /* mongoc may echo the URI; redact credentials before forwarding. */
+  char *safe = sanitize_userdb_string((char *)message);
+  TURN_LOG_FUNC(l, "%s\n", safe ? safe : message);
+  free(safe);
 }
 
 static void MongoFree(MONGO *info) {
@@ -102,7 +103,7 @@ static MONGO *get_mongodb_connection(void) {
 
     if (!mydbconnection->uri) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open parse MongoDB URI <%s>, connection string format error\n",
-                    pud->userdb);
+                    pud->userdb_sanitized);
       MongoFree(mydbconnection);
       mydbconnection = NULL;
     } else {
@@ -119,7 +120,7 @@ static MONGO *get_mongodb_connection(void) {
         if (mydbconnection) {
           (void)pthread_setspecific(connection_key, mydbconnection);
         }
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Opened MongoDB URI <%s>\n", pud->userdb);
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Opened MongoDB URI <%s>\n", pud->userdb_sanitized);
       }
     }
   }

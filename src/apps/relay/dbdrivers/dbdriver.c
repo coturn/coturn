@@ -113,33 +113,45 @@ const turn_dbdriver_t *get_dbdriver(void) {
   return _driver;
 }
 
-char *sanitize_userdb_string(char *udb) {
-  char *ret = NULL;
-  char *pstart;
-  char *pend;
-
-  /* host=localhost dbname=coturn user=turn password=turn connect_timeout=30 */
-  ret = turn_strdup(udb);
-  pstart = strstr(ret, "password=");
-  if (pstart != NULL) {
-    pstart += strlen("password=");
-    pend = strstr(pstart, " ");
-    size_t plen = pend - pstart;
-    if (pend == NULL) {
-      plen = strlen(pstart);
+/* Redact the value of every key=... occurrence of a secret field name. */
+static void sanitize_kv_secret(char *s, const char *key) {
+  const size_t keylen = strlen(key);
+  char *p = s;
+  while ((p = strstr(p, key)) != NULL) {
+    /* Require a key boundary so "mypassword=" is not treated as "password=". */
+    if (p != s && p[-1] != ' ' && p[-1] != '\t' && p[-1] != '?' && p[-1] != '&') {
+      p += keylen;
+      continue;
     }
-    memset(pstart, '*', plen);
-  } else {
-    /* postgresql://username:password@/databasename */
-    pstart = strstr(ret, "postgresql://");
-    if (pstart != NULL) {
-      pstart += strlen("postgresql://");
-      pend = strstr(pstart, "@");
-      if (pend != NULL) {
-        const size_t plen = pend - pstart;
-        memset(pstart, '*', plen);
-      }
-    }
+    p += keylen;
+    char *pend = strpbrk(p, " \t&");
+    const size_t plen = pend ? (size_t)(pend - p) : strlen(p);
+    memset(p, '*', plen);
+    p += plen;
   }
+}
+
+/* Mask URI userinfo (user:password@) for any scheme://...@host form. */
+static void sanitize_uri_userinfo(char *s) {
+  char *scheme = strstr(s, "://");
+  while (scheme != NULL) {
+    char *userinfo = scheme + 3;
+    char *at = strchr(userinfo, '@');
+    char *slash = strchr(userinfo, '/');
+    if (at != NULL && (slash == NULL || at < slash)) {
+      memset(userinfo, '*', (size_t)(at - userinfo));
+    }
+    scheme = strstr(userinfo, "://");
+  }
+}
+
+char *sanitize_userdb_string(char *udb) {
+  /* Redis/MySQL key=value secrets, plus URI userinfo (postgres/mongo/mysql). */
+  char *ret = turn_strdup(udb);
+  sanitize_kv_secret(ret, "password=");
+  sanitize_kv_secret(ret, "pwd=");
+  sanitize_kv_secret(ret, "passwd=");
+  sanitize_kv_secret(ret, "secret=");
+  sanitize_uri_userinfo(ret);
   return ret;
 }

@@ -310,16 +310,16 @@ static redisContext *get_redis_connection(void) {
     if (!co) {
       if (errmsg) {
         TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR,
-                      "Cannot open Redis DB connection <%s>, connection string format error: %s\n", pud->userdb,
-                      errmsg);
+                      "Cannot open Redis DB connection <%s>, connection string format error: %s\n",
+                      pud->userdb_sanitized, errmsg);
         free(errmsg);
       } else {
         TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open Redis DB connection <%s>, connection string format error\n",
-                      pud->userdb);
+                      pud->userdb_sanitized);
       }
     } else if (errmsg) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open Redis DB connection <%s>, connection string format error: %s\n",
-                    pud->userdb, errmsg);
+                    pud->userdb_sanitized, errmsg);
       free(errmsg);
       RyconninfoFree(co);
     } else {
@@ -393,7 +393,7 @@ static redisContext *get_redis_connection(void) {
       if (!redisconnection) {
         TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot initialize Redis DB connection\n");
       } else if (!donot_print_connection_success) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Redis DB sync connection success: %s\n", pud->userdb);
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Redis DB sync connection success: %s\n", pud->userdb_sanitized);
         donot_print_connection_success = 1;
       }
 
