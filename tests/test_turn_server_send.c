@@ -969,12 +969,14 @@ static void test_same_origin_realm_preserves_cached_credentials(void) {
 }
 
 #define MAPPED_ORIGIN "https://mapped.example:443"
+#define OTHER_MAPPED_ORIGIN "https://other.example:443"
 
 int get_realm_options_by_origin(char *origin, realm_options_t *options) {
   const bool mapped = strcmp(origin, MAPPED_ORIGIN) == 0;
+  const bool other_mapped = strcmp(origin, OTHER_MAPPED_ORIGIN) == 0;
   memset(options, 0, sizeof(*options));
-  snprintf(options->name, sizeof(options->name), "%s", mapped ? SESSION_REALM : "default");
-  return mapped;
+  snprintf(options->name, sizeof(options->name), "%s", mapped ? SESSION_REALM : other_mapped ? OTHER_REALM : "default");
+  return mapped || other_mapped;
 }
 
 static char quota_realm[STUN_MAX_REALM_SIZE + 1];
@@ -1028,6 +1030,82 @@ static void test_allocate_selects_final_mapped_origin_before_invalidating(void) 
   replay_origin_allocate();
   TEST_ASSERT_EQUAL_STRING(MAPPED_ORIGIN, ss.origin);
   TEST_ASSERT_EQUAL_STRING(SESSION_REALM, quota_realm);
+}
+
+static uint8_t *lookup_changed_origin_credentials(turnserver_id id, turn_credential_type ct, int in_oauth,
+                                                  int *out_oauth, uint8_t *username, uint8_t *realm,
+                                                  get_username_resume_cb resume, ioa_net_data *in_buffer,
+                                                  uint64_t ctxkey, int *postpone_reply) {
+  UNUSED_ARG(id);
+  UNUSED_ARG(ct);
+  UNUSED_ARG(in_oauth);
+  UNUSED_ARG(out_oauth);
+  UNUSED_ARG(resume);
+  UNUSED_ARG(in_buffer);
+  UNUSED_ARG(ctxkey);
+  TEST_ASSERT_EQUAL_STRING(SESSION_USER, username);
+  TEST_ASSERT_EQUAL_STRING(OTHER_REALM, realm);
+  TEST_ASSERT_FALSE(ss.hmackey_set);
+  TEST_ASSERT_EQUAL_UINT8(0, ss.pwd[0]);
+  snprintf(last_realm_lookup, sizeof(last_realm_lookup), "%s", (char *)realm);
+  *postpone_reply = 1;
+  return NULL;
+}
+
+static void test_allocate_changed_origin_reloads_credentials_in_selected_realm(void) {
+  begin_origin_allocate();
+  client_socket_v4.type = TCP_SOCKET;
+  memset(ss.pwd, 'x', sizeof(ss.pwd));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN,
+                                     (const uint8_t *)OTHER_MAPPED_ORIGIN, sizeof(OTHER_MAPPED_ORIGIN) - 1));
+  TEST_ASSERT_TRUE(stun_attr_add_integrity_by_key_str(test_nbh.buf, &msg_len, (const uint8_t *)SESSION_USER,
+                                                      (const uint8_t *)OTHER_REALM, session_key, ss.nonce,
+                                                      SHATYPE_DEFAULT));
+  msg_finish();
+
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  int response = 0;
+  handle_turn_command(&server, &ss, &in_buffer, &response_nbh, &response, 0);
+  int error = 0;
+  TEST_ASSERT_TRUE(response);
+  TEST_ASSERT_TRUE(stun_is_error_response_str(response_nbh.buf, response_nbh.len, &error, NULL, 0));
+  TEST_ASSERT_EQUAL_INT(401, error);
+  TEST_ASSERT_EQUAL_STRING(OTHER_REALM, ss.realm_options.name);
+  TEST_ASSERT_EQUAL_STRING(OTHER_MAPPED_ORIGIN, ss.origin);
+  TEST_ASSERT_FALSE(ss.origin_set);
+  TEST_ASSERT_FALSE(ss.hmackey_set);
+  hmackey_t empty_key = {0};
+  password_t empty_password = {0};
+  TEST_ASSERT_EQUAL_MEMORY(empty_key, ss.hmackey, sizeof(empty_key));
+  TEST_ASSERT_EQUAL_MEMORY(empty_password, ss.pwd, sizeof(empty_password));
+  TEST_ASSERT_EQUAL_STRING("", quota_realm);
+
+  hmackey_t new_key = {0};
+  TEST_ASSERT_TRUE(stun_produce_integrity_key_str((const uint8_t *)SESSION_USER, (const uint8_t *)OTHER_REALM,
+                                                  (const uint8_t *)"other-secret", new_key, SHATYPE_DEFAULT));
+  msg_begin(STUN_METHOD_ALLOCATE, false);
+  const uint8_t transport[] = {IPPROTO_UDP, 0, 0, 0};
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_REQUESTED_TRANSPORT, transport, 4));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN,
+                                     (const uint8_t *)OTHER_MAPPED_ORIGIN, sizeof(OTHER_MAPPED_ORIGIN) - 1));
+  TEST_ASSERT_TRUE(stun_attr_add_integrity_by_key_str(test_nbh.buf, &msg_len, (const uint8_t *)SESSION_USER,
+                                                      (const uint8_t *)OTHER_REALM, new_key, ss.nonce,
+                                                      SHATYPE_DEFAULT));
+  msg_finish();
+  server.userkeycb = lookup_changed_origin_credentials;
+  response = 0;
+  handle_turn_command(&server, &ss, &in_buffer, &response_nbh, &response, 1);
+  TEST_ASSERT_FALSE(response);
+  TEST_ASSERT_EQUAL_STRING(OTHER_REALM, last_realm_lookup);
+  TEST_ASSERT_FALSE(ss.origin_set);
+  TEST_ASSERT_EQUAL_STRING("", quota_realm);
+
+  /* Model the asynchronous lookup callback installing the selected realm's key. */
+  memcpy(ss.hmackey, new_key, sizeof(new_key));
+  ss.hmackey_set = 1;
+  replay_origin_allocate();
+  TEST_ASSERT_EQUAL_STRING(OTHER_REALM, quota_realm);
+  TEST_ASSERT_EQUAL_MEMORY(new_key, ss.hmackey, sizeof(new_key));
 }
 
 static void test_allocate_replay_uses_validated_oauth_realm_for_quota(void) {
@@ -1363,6 +1441,7 @@ int main(void) {
   RUN_TEST(test_channel_bind_uses_first_of_duplicate_peer_addresses);
   RUN_TEST(test_channel_bind_permits_only_the_first_peer);
   RUN_TEST(test_allocate_selects_final_mapped_origin_before_invalidating);
+  RUN_TEST(test_allocate_changed_origin_reloads_credentials_in_selected_realm);
   RUN_TEST(test_allocate_replay_uses_validated_oauth_realm_for_quota);
   RUN_TEST(test_origin_realm_change_discards_cached_credentials);
   RUN_TEST(test_same_origin_realm_preserves_cached_credentials);
