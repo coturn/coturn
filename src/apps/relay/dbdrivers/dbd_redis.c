@@ -122,7 +122,7 @@ static int redis_start_tls(redisContext *rc, Ryconninfo *co) {
   redisFreeSSLContext(ssl_ctx);
 
   if (rc_ssl != REDIS_OK) {
-    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Redis TLS: handshake failed: %s\n", rc->errstr);
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Redis TLS: handshake failed (error %d)\n", rc->err);
     return -1;
   }
   return 0;
@@ -150,26 +150,11 @@ redis_context_handle get_redis_async_connection(struct event_base *base, redis_s
 
   redis_context_handle ret = NULL;
 
-  char *errmsg = NULL;
   if (base && redis_stats_db->connection_string[0]) {
-    Ryconninfo *co = RyconninfoParse(redis_stats_db->connection_string, &errmsg);
+    Ryconninfo *co = RyconninfoParse(redis_stats_db->connection_string, NULL);
     if (!co) {
-      if (errmsg) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR,
-                      "Cannot open Redis DB connection <%s>, connection string format error: %s\n",
-                      redis_stats_db->connection_string_sanitized, errmsg);
-        free(errmsg);
-      } else {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open Redis DB connection <%s>, connection string format error\n",
-                      redis_stats_db->connection_string_sanitized);
-      }
-    } else if (errmsg) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open Redis DB connection <%s>, connection string format error: %s\n",
-                    redis_stats_db->connection_string_sanitized, errmsg);
-      free(errmsg);
-      RyconninfoFree(co);
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Invalid Redis statistics DB configuration\n");
     } else {
-
       if (delete_keys) {
 
         redisContext *rc = NULL;
@@ -220,7 +205,7 @@ redis_context_handle get_redis_async_connection(struct event_base *base, redis_s
               init_secrets_list(&keys);
 
               if (reply->type == REDIS_REPLY_ERROR) {
-                TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Error: %s\n", reply->str);
+                TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Redis statistics DB key lookup failed\n");
               } else if (reply->type != REDIS_REPLY_ARRAY) {
                 if (reply->type != REDIS_REPLY_NIL) {
                   TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Unexpected type: %d\n", reply->type);
@@ -277,8 +262,7 @@ redis_context_handle get_redis_async_connection(struct event_base *base, redis_s
         }
 #endif
       } else if (is_redis_asyncconn_good(ret) && !donot_print_connection_success) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Redis DB async connection to be used: %s\n",
-                      redis_stats_db->connection_string_sanitized);
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Redis statistics DB async connection initialized\n");
         donot_print_connection_success = 1;
       }
       RyconninfoFree(co);
@@ -305,23 +289,9 @@ static redisContext *get_redis_connection(void) {
 
   if (!redisconnection) {
 
-    char *errmsg = NULL;
-    Ryconninfo *co = RyconninfoParse(pud->userdb, &errmsg);
+    Ryconninfo *co = RyconninfoParse(pud->userdb, NULL);
     if (!co) {
-      if (errmsg) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR,
-                      "Cannot open Redis DB connection <%s>, connection string format error: %s\n",
-                      pud->userdb_sanitized, errmsg);
-        free(errmsg);
-      } else {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open Redis DB connection <%s>, connection string format error\n",
-                      pud->userdb_sanitized);
-      }
-    } else if (errmsg) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open Redis DB connection <%s>, connection string format error: %s\n",
-                    pud->userdb_sanitized, errmsg);
-      free(errmsg);
-      RyconninfoFree(co);
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Invalid Redis user DB configuration\n");
     } else {
       char ip[256] = "\0";
       int port = DEFAULT_REDIS_PORT;
@@ -346,9 +316,7 @@ static redisContext *get_redis_connection(void) {
       }
 
       if (redisconnection && redisconnection->err) {
-        if (redisconnection->errstr[0]) {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Redis: %s\n", redisconnection->errstr);
-        }
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Redis connection failed (error %d)\n", redisconnection->err);
         redisFree(redisconnection);
         redisconnection = NULL;
       }
@@ -367,9 +335,7 @@ static redisContext *get_redis_connection(void) {
           reply = redisCommand(redisconnection, "AUTH %s", co->password);
         }
         if (!reply) {
-          if (redisconnection->err && redisconnection->errstr[0]) {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Redis: %s\n", redisconnection->errstr);
-          }
+          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Redis AUTH failed (error %d)\n", redisconnection->err);
           redisFree(redisconnection);
           redisconnection = NULL;
         } else {
@@ -380,9 +346,7 @@ static redisContext *get_redis_connection(void) {
       if (redisconnection && co->dbname) {
         void *reply = redisCommand(redisconnection, "select %s", co->dbname);
         if (!reply) {
-          if (redisconnection->err && redisconnection->errstr[0]) {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Redis: %s\n", redisconnection->errstr);
-          }
+          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Redis SELECT failed (error %d)\n", redisconnection->err);
           redisFree(redisconnection);
           redisconnection = NULL;
         } else {
@@ -393,7 +357,7 @@ static redisContext *get_redis_connection(void) {
       if (!redisconnection) {
         TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot initialize Redis DB connection\n");
       } else if (!donot_print_connection_success) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Redis DB sync connection success: %s\n", pud->userdb_sanitized);
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Redis user DB sync connection established\n");
         donot_print_connection_success = 1;
       }
 

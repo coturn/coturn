@@ -199,7 +199,7 @@ int addr_eq_no_port(const ioa_addr *a1, const ioa_addr *a2) {
   return 0;
 }
 
-int make_ioa_addr(const uint8_t *saddr0, uint16_t port, ioa_addr *addr) {
+static int resolve_ioa_addr(const uint8_t *saddr0, uint16_t port, ioa_addr *addr, bool quiet) {
 
   if (!saddr0 || !addr) {
     return -1;
@@ -252,7 +252,9 @@ int make_ioa_addr(const uint8_t *saddr0, uint16_t port, ioa_addr *addr) {
 
     err = getaddrinfo(saddr, NULL, &addr_hints, &addr_result);
     if ((err != 0) || (!addr_result)) {
-      fprintf(stderr, "error resolving '%s' hostname: %s\n", saddr, gai_strerror(err));
+      if (!quiet) {
+        fprintf(stderr, "error resolving '%s' hostname: %s\n", saddr, gai_strerror(err));
+      }
       return -1;
     }
 
@@ -297,6 +299,14 @@ int make_ioa_addr(const uint8_t *saddr0, uint16_t port, ioa_addr *addr) {
   }
 
   return 0;
+}
+
+int make_ioa_addr(const uint8_t *saddr, uint16_t port, ioa_addr *addr) {
+  return resolve_ioa_addr(saddr, port, addr, false);
+}
+
+int make_ioa_addr_quiet(const uint8_t *saddr, uint16_t port, ioa_addr *addr) {
+  return resolve_ioa_addr(saddr, port, addr, true);
 }
 
 static char *get_addr_string_and_port(char *s0, uint16_t *port) {

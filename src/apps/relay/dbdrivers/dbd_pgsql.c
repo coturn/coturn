@@ -57,37 +57,22 @@ static PGconn *get_pqdb_connection(void) {
     }
   }
   if (!pqdbconnection) {
-    char *errmsg = NULL;
-    PQconninfoOption *co = PQconninfoParse(pud->userdb, &errmsg);
+    PQconninfoOption *co = PQconninfoParse(pud->userdb, NULL);
     if (!co) {
-      if (errmsg) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR,
-                      "Cannot open PostgreSQL DB connection <%s>, connection string format error: %s\n",
-                      pud->userdb_sanitized, errmsg);
-        free(errmsg);
-      } else {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR,
-                      "Cannot open PostgreSQL DB connection: <%s>, unknown connection string format error\n",
-                      pud->userdb_sanitized);
-      }
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Invalid PostgreSQL DB configuration\n");
     } else {
       PQconninfoFree(co);
-      if (errmsg) {
-        free(errmsg);
-      }
       pqdbconnection = PQconnectdb(pud->userdb);
       if (!pqdbconnection) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open PostgreSQL DB connection: <%s>, runtime error\n",
-                      pud->userdb_sanitized);
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open PostgreSQL DB connection\n");
       } else {
         ConnStatusType status = PQstatus(pqdbconnection);
         if (status != CONNECTION_OK) {
           PQfinish(pqdbconnection);
           pqdbconnection = NULL;
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open PostgreSQL DB connection: <%s>, runtime error\n",
-                        pud->userdb_sanitized);
+          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open PostgreSQL DB connection\n");
         } else if (!donot_print_connection_success) {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "PostgreSQL DB connection success: %s\n", pud->userdb_sanitized);
+          TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "PostgreSQL DB connection success\n");
           donot_print_connection_success = 1;
         }
       }

@@ -52,29 +52,6 @@ struct _MONGO {
 
 typedef struct _MONGO MONGO;
 
-static void mongo_logger(mongoc_log_level_t log_level, const char *log_domain, const char *message, void *user_data) {
-  UNUSED_ARG(log_domain);
-  UNUSED_ARG(user_data);
-
-  TURN_LOG_LEVEL l = TURN_LOG_LEVEL_INFO;
-
-  switch (log_level) {
-  case MONGOC_LOG_LEVEL_ERROR:
-    l = TURN_LOG_LEVEL_ERROR;
-    break;
-  case MONGOC_LOG_LEVEL_WARNING:
-    l = TURN_LOG_LEVEL_WARNING;
-    break;
-  default:
-    l = TURN_LOG_LEVEL_INFO;
-    break;
-  }
-  /* mongoc may echo the URI; redact credentials before forwarding. */
-  char *safe = sanitize_userdb_string((char *)message);
-  TURN_LOG_FUNC(l, "%s\n", safe ? safe : message);
-  free(safe);
-}
-
 static void MongoFree(MONGO *info) {
   if (info) {
     if (info->uri) {
@@ -95,15 +72,15 @@ static MONGO *get_mongodb_connection(void) {
 
   if (!mydbconnection) {
     mongoc_init();
-    mongoc_log_set_handler(&mongo_logger, NULL);
+    /* Driver messages may contain the original URI, including on parse failure. */
+    mongoc_log_set_handler(NULL, NULL);
 
     mydbconnection = (MONGO *)turn_calloc(1, sizeof(MONGO));
 
     mydbconnection->uri = mongoc_uri_new(pud->userdb);
 
     if (!mydbconnection->uri) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open parse MongoDB URI <%s>, connection string format error\n",
-                    pud->userdb_sanitized);
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Invalid MongoDB connection URI\n");
       MongoFree(mydbconnection);
       mydbconnection = NULL;
     } else {
@@ -120,7 +97,7 @@ static MONGO *get_mongodb_connection(void) {
         if (mydbconnection) {
           (void)pthread_setspecific(connection_key, mydbconnection);
         }
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Opened MongoDB URI <%s>\n", pud->userdb_sanitized);
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "MongoDB client initialized\n");
       }
     }
   }
@@ -1070,7 +1047,7 @@ static int mongo_read_realms_ip_lists(const char *kind, ip_range_list_t *list) {
     }
     bson_error_t error;
     if (mongoc_cursor_error(cursor, &error)) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Error reading MongoDB collection 'realm': %s\n", error.message);
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Error reading MongoDB collection 'realm' (code %u)\n", error.code);
       ret = -1;
     }
     mongoc_cursor_destroy(cursor);

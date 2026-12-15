@@ -34,11 +34,10 @@ target_include_directories(test_ratelimit PRIVATE ../src/server ../src)
 coturn_add_test(test_dtls_half_open ../src/apps/relay/turn_dtls_half_open.c)
 target_include_directories(test_dtls_half_open PRIVATE ../src)
 
-# convert_string_key_to_binary() / sanitize_userdb_string() live in dbdriver.c,
-# which is not linkable on its own (get_dbdriver() reaches turn_params and the
-# driver getters), so the real source is compiled in with a link-seam stub.
-# TURN_NO_* keeps get_dbdriver down to the always-present redis case, which the
-# stub satisfies.
+# convert_string_key_to_binary() lives in dbdriver.c, which is not linkable on
+# its own (get_dbdriver() reaches turn_params and the driver getters), so the
+# real source is compiled in with a link-seam stub. TURN_NO_* keeps get_dbdriver
+# down to the always-present redis case, which the stub satisfies.
 add_executable(test_convert_key
     test_convert_key.c
     test_convert_key_stub.c
@@ -56,24 +55,6 @@ target_compile_definitions(test_convert_key PRIVATE
 target_link_libraries(test_convert_key PRIVATE turnclient unity)
 add_test(NAME test_convert_key COMMAND test_convert_key)
 list(APPEND COTURN_TEST_TARGETS test_convert_key)
-
-add_executable(test_sanitize_userdb
-    test_sanitize_userdb.c
-    test_sanitize_userdb_stub.c
-    ../src/apps/relay/dbdrivers/dbdriver.c)
-target_include_directories(test_sanitize_userdb PRIVATE
-    ../src/apps/relay
-    ../src/server
-    ../src/apps/common
-    ../src
-    ../src/client)
-target_compile_definitions(test_sanitize_userdb PRIVATE
-    TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_SQLITE TURN_NO_PROMETHEUS
-    TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
-    _FILE_OFFSET_BITS=64)
-target_link_libraries(test_sanitize_userdb PRIVATE turnclient unity)
-add_test(NAME test_sanitize_userdb COMMAND test_sanitize_userdb)
-list(APPEND COTURN_TEST_TARGETS test_sanitize_userdb)
 
 # Multiplex-peer demux table: per-session registration cap and per-session
 # deregistration. The module is self-contained, so it is compiled together
@@ -286,6 +267,7 @@ if(LIBPQ_INCLUDE_DIR)
         _FILE_OFFSET_BITS=64)
     target_link_libraries(test_pgsql_dbd PRIVATE turnclient unity)
     add_test(NAME test_pgsql_dbd COMMAND test_pgsql_dbd)
+    set_tests_properties(test_pgsql_dbd PROPERTIES FAIL_REGULAR_EXPRESSION "DBMARK|TAILMARK")
     list(APPEND COTURN_TEST_TARGETS test_pgsql_dbd)
 else()
     message(STATUS "libpq headers not found; skipping test_pgsql_dbd")
@@ -325,6 +307,7 @@ if(MYSQL_INCLUDE_DIR)
         target_link_libraries(test_mysql_dbd PRIVATE OpenSSL::Crypto)
     endif()
     add_test(NAME test_mysql_dbd COMMAND test_mysql_dbd)
+    set_tests_properties(test_mysql_dbd PROPERTIES FAIL_REGULAR_EXPRESSION "DBMARK|TAILMARK")
     list(APPEND COTURN_TEST_TARGETS test_mysql_dbd)
 else()
     message(STATUS "MySQL headers not found; skipping test_mysql_dbd")
@@ -387,6 +370,16 @@ find_package(Threads REQUIRED)
 target_link_libraries(test_prometheus PRIVATE unity Threads::Threads)
 add_test(NAME test_prometheus COMMAND test_prometheus)
 list(APPEND COTURN_TEST_TARGETS test_prometheus)
+
+if(TARGET turnadmin AND NOT CMAKE_CROSSCOMPILING)
+    get_target_property(db_definitions turnserver COMPILE_DEFINITIONS)
+    add_test(NAME test_db_diagnostics COMMAND ${CMAKE_COMMAND}
+        "-Dserver=$<TARGET_FILE:turnserver>"
+        "-Dadmin=$<TARGET_FILE_DIR:turnserver>/turnadmin${CMAKE_EXECUTABLE_SUFFIX}"
+        "-Ddisabled=${db_definitions}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test_db_diagnostics.cmake")
+    list(APPEND COTURN_TEST_TARGETS turnadmin)
+endif()
 
 add_custom_target(check
     COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure

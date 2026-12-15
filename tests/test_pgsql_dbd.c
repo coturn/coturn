@@ -191,7 +191,8 @@ static void test_sql_injection_neutralized(void) {
 }
 
 int main(void) {
-  test_sqlite_support_init("host=localhost dbname=coturn"); /* conninfo; mock ignores it */
+  /* The connection succeeds through the stub. CTest rejects either marker in the output. */
+  test_sqlite_support_init("host=DBMARK dbname=coturn password = 'DBMARK TAILMARK'");
   db = get_pgsql_dbdriver();
   if (!db) {
     return 2;
