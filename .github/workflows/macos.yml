@@ -11,6 +11,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: build + test
@@ -22,7 +25,9 @@ jobs:
     # Backstop so a hung test script cannot burn the 6h GitHub default.
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Relink `python` package in `brew`
         # Unlink and re-link to prevent errors when GitHub `macos` runner images
@@ -95,7 +100,9 @@ jobs:
     # Backstop so a hung test script cannot burn the 6h GitHub default.
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Relink `python` package in `brew`
         # Unlink and re-link to prevent errors when GitHub `macos` runner images

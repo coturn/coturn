@@ -11,6 +11,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: build
@@ -31,7 +34,9 @@ jobs:
       TOOSL_DIR:   ${{ github.workspace }}\.cache\tools
       INSTALL_DIR: ${{ github.workspace }}\.cache\install_mingw_2022_02_15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
             
       # MSYS2 no longer publishes MINGW64 builds of leaf packages, including
       # libmicrohttpd. UCRT64 is the supported environment.
@@ -60,7 +65,7 @@ jobs:
           cmake -E make_directory ${{ env.INSTALL_DIR }}
     
       - name: Cache installed
-        uses: actions/cache@v6
+        uses: actions/cache@v6.1.0
         id: cache-installed
         with:
           path: ${{ env.INSTALL_DIR }}
@@ -97,7 +102,7 @@ jobs:
         if: ${{ matrix.BUILD_TYPE == 'Release' }}
 
       - name: Update artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: coturn_mingw_${{ matrix.os }}
           path: |
