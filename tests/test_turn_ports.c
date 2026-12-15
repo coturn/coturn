@@ -245,6 +245,24 @@ static void test_evenport_r1_reserves_sibling(void) {
   free(t);
 }
 
+/* An inverted range is an operator error: create() refuses it and the callers
+ * must cope with the NULL, not take the pool lock through it. */
+static void test_inverted_range_yields_no_pool(void) {
+  TEST_ASSERT_NULL(turnports_create(NULL, 65535, 1));
+  TEST_ASSERT_NULL(turnports_create(NULL, 50001, 50000));
+}
+
+/* turnports_allocate()/release() used to take tp->mutex before the NULL check,
+ * so a NULL pool (inverted range) crashed the first relay allocation. */
+static void test_null_pool_is_safe(void) {
+  TEST_ASSERT_EQUAL_INT(-1, turnports_allocate(NULL));
+  TEST_ASSERT_EQUAL_INT(-1, turnports_allocate_even(NULL, 1, NULL));
+  TEST_ASSERT_EQUAL_UINT16(0, turnports_size(NULL));
+  TEST_ASSERT_FALSE(turnports_is_allocated(NULL, 50000));
+  TEST_ASSERT_FALSE(turnports_is_available(NULL, 50000));
+  turnports_release(NULL, 50000);
+}
+
 /* ---- harness ----------------------------------------------------------- */
 
 void setUp(void) {}
@@ -258,5 +276,7 @@ int main(void) {
   RUN_TEST(test_evenport_r0_alloc_release_does_not_leak);
   RUN_TEST(test_evenport_failure_keeps_foreign_port);
   RUN_TEST(test_evenport_r1_reserves_sibling);
+  RUN_TEST(test_inverted_range_yields_no_pool);
+  RUN_TEST(test_null_pool_is_safe);
   return UNITY_END();
 }
