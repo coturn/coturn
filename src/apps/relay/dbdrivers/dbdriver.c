@@ -114,21 +114,38 @@ const turn_dbdriver_t *get_dbdriver(void) {
 }
 
 /* Redact the value of every key=... occurrence of a secret field name. */
-static void sanitize_kv_secret(char *s, const char *key) {
+static void sanitize_kv_secret_format(char *s, const char *key, const char *boundaries, const char *delimiters) {
   const size_t keylen = strlen(key);
   char *p = s;
   while ((p = strstr(p, key)) != NULL) {
     /* Require a key boundary so "mypassword=" is not treated as "password=". */
-    if (p != s && p[-1] != ' ' && p[-1] != '\t' && p[-1] != '?' && p[-1] != '&') {
+    if (p != s && strchr(boundaries, p[-1]) == NULL) {
       p += keylen;
       continue;
     }
     p += keylen;
-    char *pend = strpbrk(p, " \t&");
+    char *pend = strpbrk(p, delimiters);
     const size_t plen = pend ? (size_t)(pend - p) : strlen(p);
     memset(p, '*', plen);
     p += plen;
   }
+}
+
+static void sanitize_uri_query_secrets(char *s, const char *key) {
+  char *uri = strstr(s, "://");
+  while (uri != NULL) {
+    char *query = strchr(uri + 3, '?');
+    char *next_uri = strstr(uri + 3, "://");
+    if (query != NULL && (next_uri == NULL || query < next_uri)) {
+      sanitize_kv_secret_format(query, key, "?&", "&#");
+    }
+    uri = next_uri;
+  }
+}
+
+static void sanitize_kv_secret(char *s, const char *key) {
+  sanitize_kv_secret_format(s, key, " ", " ");
+  sanitize_uri_query_secrets(s, key);
 }
 
 /* Mask URI userinfo (user:password@) for any scheme://...@host form. */

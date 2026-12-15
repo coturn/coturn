@@ -55,9 +55,46 @@ static void test_password_substring_not_false_positive(void) {
   free(out);
 }
 
+static void test_redis_password_value_with_ampersand(void) {
+  char *out = sanitize_userdb_string((char *)"host=127.0.0.1 pass"
+                                             "word=prefix&SECRET_SUFFIX dbname=2");
+  TEST_ASSERT_NOT_NULL(out);
+  TEST_ASSERT_NULL(strstr(out, "prefix"));
+  TEST_ASSERT_NULL(strstr(out, "SECRET_SUFFIX"));
+  free(out);
+}
+
+static void test_redis_password_value_with_tab(void) {
+  char *out = sanitize_userdb_string((char *)"host=127.0.0.1 pass"
+                                             "word=prefix\tSECRET_SUFFIX port=6379");
+  TEST_ASSERT_NOT_NULL(out);
+  TEST_ASSERT_NULL(strstr(out, "prefix"));
+  TEST_ASSERT_NULL(strstr(out, "SECRET_SUFFIX"));
+  free(out);
+}
+
+static void test_mysql_password_value_with_ampersand(void) {
+  char *out = sanitize_userdb_string((char *)"host=127.0.0.1 pass"
+                                             "word=prefix&SECRET_SUFFIX dbname=turn");
+  TEST_ASSERT_NOT_NULL(out);
+  TEST_ASSERT_NULL(strstr(out, "prefix"));
+  TEST_ASSERT_NULL(strstr(out, "SECRET_SUFFIX"));
+  free(out);
+}
+
+static void test_uri_query_secret(void) {
+  assert_sanitized("mongodb://127.0.0.1/turn?pass"
+                   "word=s3cret&retryWrites=true",
+                   "s3cret", "retryWrites=true");
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_redis_password_kv);
+  RUN_TEST(test_redis_password_value_with_ampersand);
+  RUN_TEST(test_redis_password_value_with_tab);
+  RUN_TEST(test_mysql_password_value_with_ampersand);
+  RUN_TEST(test_uri_query_secret);
   RUN_TEST(test_redis_pwd_alias);
   RUN_TEST(test_redis_secret_alias);
   RUN_TEST(test_mongodb_uri);
