@@ -144,7 +144,7 @@ static void sanitize_uri_query_secrets(char *s, const char *key) {
 }
 
 static void sanitize_kv_secret(char *s, const char *key) {
-  sanitize_kv_secret_format(s, key, " ", " ");
+  sanitize_kv_secret_format(s, key, " \t\r\n\v\f", " ");
   sanitize_uri_query_secrets(s, key);
 }
 
@@ -154,8 +154,7 @@ static void sanitize_uri_userinfo(char *s) {
   while (scheme != NULL) {
     char *userinfo = scheme + 3;
     char *at = strchr(userinfo, '@');
-    char *slash = strchr(userinfo, '/');
-    if (at != NULL && (slash == NULL || at < slash)) {
+    if (at != NULL) {
       memset(userinfo, '*', (size_t)(at - userinfo));
     }
     scheme = strstr(userinfo, "://");
@@ -165,10 +164,10 @@ static void sanitize_uri_userinfo(char *s) {
 char *sanitize_userdb_string(char *udb) {
   /* Redis/MySQL key=value secrets, plus URI userinfo (postgres/mongo/mysql). */
   char *ret = turn_strdup(udb);
+  sanitize_uri_userinfo(ret);
   sanitize_kv_secret(ret, "password=");
   sanitize_kv_secret(ret, "pwd=");
   sanitize_kv_secret(ret, "passwd=");
   sanitize_kv_secret(ret, "secret=");
-  sanitize_uri_userinfo(ret);
   return ret;
 }
