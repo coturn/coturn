@@ -188,7 +188,8 @@ char *skip_blanks(char *s);
 
 #if defined(_MSC_VER)
 #define CLOCK_REALTIME 0
-int clock_gettime(int X, struct timeval *tv);
+#define CLOCK_MONOTONIC 1
+int clock_gettime(int X, struct timespec *tp);
 int gettimeofday(struct timeval *tp, void *tzp);
 
 char *dirname(char *path);

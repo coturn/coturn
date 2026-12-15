@@ -820,12 +820,11 @@ LARGE_INTEGER getFILETIMEoffset() {
   return (t);
 }
 
-int clock_gettime(int X, struct timeval *tv) {
+int clock_gettime(int X, struct timespec *tp) {
   LARGE_INTEGER t;
   FILETIME f;
-  double microseconds;
   static LARGE_INTEGER offset;
-  static double frequencyToMicroseconds;
+  static LONGLONG ticksPerSecond;
   static int initialized = 0;
   static BOOL usePerformanceCounter = FALSE;
 
@@ -835,10 +834,11 @@ int clock_gettime(int X, struct timeval *tv) {
     usePerformanceCounter = QueryPerformanceFrequency(&performanceFrequency);
     if (usePerformanceCounter) {
       QueryPerformanceCounter(&offset);
-      frequencyToMicroseconds = (double)performanceFrequency.QuadPart / 1000000.;
+      ticksPerSecond = performanceFrequency.QuadPart;
     } else {
       offset = getFILETIMEoffset();
-      frequencyToMicroseconds = 10.;
+      /* FILETIME counts 100-nanosecond intervals. */
+      ticksPerSecond = 10000000;
     }
   }
   if (usePerformanceCounter) {
@@ -851,10 +851,9 @@ int clock_gettime(int X, struct timeval *tv) {
   }
 
   t.QuadPart -= offset.QuadPart;
-  microseconds = (double)t.QuadPart / frequencyToMicroseconds;
-  t.QuadPart = microseconds;
-  tv->tv_sec = t.QuadPart / 1000000;
-  tv->tv_usec = t.QuadPart % 1000000;
+  tp->tv_sec = (time_t)(t.QuadPart / ticksPerSecond);
+  /* Scale only the sub-second remainder so the multiplication cannot overflow. */
+  tp->tv_nsec = (long)((t.QuadPart % ticksPerSecond) * 1000000000 / ticksPerSecond);
   return 0;
 }
 
@@ -1187,17 +1186,6 @@ void ignore_sigpipe(void) {
 }
 
 static uint64_t turn_getRandTime(void) {
-#if defined(_MSC_VER)
-  /* MSVC build uses the in-tree shim clock_gettime(int, struct timeval *) -
-   * sub-second field is microseconds, not nanoseconds. */
-  struct timeval tp = {0, 0};
-#if defined(CLOCK_REALTIME)
-  clock_gettime(CLOCK_REALTIME, &tp);
-#else
-  tp.tv_sec = (long)time(NULL);
-#endif
-  return (uint64_t)tp.tv_sec + (uint64_t)tp.tv_usec;
-#else
   struct timespec tp = {0, 0};
 #if defined(CLOCK_REALTIME)
   clock_gettime(CLOCK_REALTIME, &tp);
@@ -1205,7 +1193,6 @@ static uint64_t turn_getRandTime(void) {
   tp.tv_sec = time(NULL);
 #endif
   return (uint64_t)tp.tv_sec + (uint64_t)tp.tv_nsec;
-#endif
 }
 
 void turn_srandom(void) {
