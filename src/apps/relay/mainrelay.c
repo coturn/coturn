@@ -3716,6 +3716,12 @@ int main(int argc, char **argv) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "CONFIG: --no-tcp-relay: TCP relay endpoints are not allowed.\n");
   }
 
+  if (turn_params.min_port > turn_params.max_port) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "\nCONFIG ERROR: --min-port (%u) must not be greater than --max-port (%u).\n",
+                  (unsigned int)turn_params.min_port, (unsigned int)turn_params.max_port);
+    exit(-1);
+  }
+
   if (turn_params.server_relay) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "CONFIG: WARNING: --server-relay: NON-STANDARD AND DANGEROUS OPTION.\n");
   }
