@@ -242,6 +242,23 @@ int socket_set_reusable(evutil_socket_t fd, int flag, SOCKET_TYPE st) {
   }
 }
 
+/* FreeBSD gives all traffic of sockets sharing a port through SO_REUSEPORT to one of them, so one relay thread
+ * would own every session; SO_REUSEPORT_LB spreads it as SO_REUSEPORT does on Linux. Set before bind(). */
+void turn_socket_set_reuseport_lb(evutil_socket_t fd) {
+#if defined(SO_REUSEPORT_LB)
+  if (fd < 0) {
+    return;
+  }
+
+  const int on = 1;
+  if (setsockopt(fd, SOL_SOCKET, SO_REUSEPORT_LB, (const void *)&on, (socklen_t)sizeof(on)) < 0) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "SO_REUSEPORT_LB: %s\n", strerror(errno));
+  }
+#else
+  UNUSED_ARG(fd);
+#endif
+}
+
 int sock_bind_to_device(evutil_socket_t fd, const unsigned char *ifname) {
 
   if (fd >= 0 && ifname && ifname[0]) {
