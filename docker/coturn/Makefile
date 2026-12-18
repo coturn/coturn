@@ -90,7 +90,7 @@ docker-tags = $(strip $(or $(subst $(comma), ,$(tags)),$(TAGS)))
 #	make docker.image [dockerfile=(debian|alpine)]
 #	                  [tag=($(VERSION)|<docker-tag>)]] [no-cache=(no|yes)]
 #	                  [platform=<os>/<arch>]
-#	                  [ref=<git-ref>]
+#	                  [ref=<git-ref>] [slim=(no|yes)]
 
 github_url := $(strip $(or $(GITHUB_SERVER_URL),https://github.com))
 github_repo := $(strip $(or $(GITHUB_REPOSITORY),$(OWNER)/$(NAME)))
@@ -101,6 +101,7 @@ docker.image:
 		$(if $(call eq,$(platform),),,--platform $(call dockerify,$(platform)))\
 		$(if $(call eq,$(no-cache),yes),--no-cache --pull,) \
 		$(if $(call eq,$(ref),),,--build-arg coturn_git_ref=$(ref)) \
+		$(if $(call eq,$(slim),yes),--build-arg coturn_slim=yes,) \
 		--build-arg coturn_github_url=$(github_url) \
 		--build-arg coturn_github_repo=$(github_repo) \
 		--label org.opencontainers.image.source=$(github_url)/$(github_repo) \
@@ -226,7 +227,7 @@ docker.untar:
 # Usage:
 #	make test.docker [tag=($(VERSION)|<docker-tag>)]
 #	                 [platform=(linux/amd64|<os>/<arch>)]
-#	                 [with=ipv6]
+#	                 [with=ipv6] [slim=(no|yes)]
 
 test.docker:
 ifeq ($(wildcard node_modules/.bin/bats),)
@@ -235,6 +236,7 @@ endif
 	IMAGE=$(OWNER)/$(NAME):$(or $(tag),$(VERSION)) \
 	PLATFORM=$(or $(call dockerify,$(platform)),linux/amd64) \
 	$(if $(call eq,$(with),ipv6),TEST_IPV6=1,) \
+	$(if $(call eq,$(slim),yes),TEST_SLIM=1,) \
 	node_modules/.bin/bats \
 		--timing $(if $(call eq,$(CI),),--pretty,--formatter tap) \
 		--print-output-on-failure \

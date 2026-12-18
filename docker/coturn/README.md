@@ -123,6 +123,19 @@ You can speedup Coturn simply by using tmpfs for that:
 docker run -d --network=host --mount type=tmpfs,destination=/var/lib/coturn coturn/coturn
 ```
 
+### Building without database backends
+
+If Coturn authenticates with static users or a shared secret (`--user`, `--static-auth-secret`) and keeps no user database, you may build the image without the database backends (SQLite, PostgreSQL, MySQL, Redis, MongoDB) and Prometheus. The resulting image doesn't contain their client libraries at all, which makes it smaller and leaves container scanners less to report:
+```bash
+make docker.image dockerfile=alpine slim=yes
+make test.docker slim=yes
+```
+
+Or, with plain Docker (from the repository root):
+```bash
+docker build --build-arg coturn_slim=yes -f docker/coturn/alpine/Dockerfile .
+```
+
 
 
 

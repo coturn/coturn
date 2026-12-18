@@ -98,6 +98,7 @@ setup_file() {
 
 
 @test "SQLite supported" {
+  [ -n "$TEST_SLIM" ] && skip "slim image"
   run docker run --rm --pull never --platform $PLATFORM \
                  --entrypoint sh $IMAGE -c \
     "turnserver -o --log-file=stdout | grep 'SQLite supported'"
@@ -105,7 +106,16 @@ setup_file() {
   [ ! "$output" = '' ]
 }
 
+@test "SQLite not supported in slim image" {
+  [ -z "$TEST_SLIM" ] && skip "not a slim image"
+  run docker run --rm --pull never --platform $PLATFORM \
+                 --entrypoint sh $IMAGE -c \
+    "turnserver -o --log-file=stdout | grep 'SQLite supported'"
+  [ "$status" -ne 0 ]
+}
+
 @test "Redis supported" {
+  [ -n "$TEST_SLIM" ] && skip "slim image"
   run docker run --rm --pull never --platform $PLATFORM \
                  --entrypoint sh $IMAGE -c \
     "turnserver -o --log-file=stdout | grep 'Redis supported'"
@@ -113,7 +123,16 @@ setup_file() {
   [ ! "$output" = '' ]
 }
 
+@test "Redis not supported in slim image" {
+  [ -z "$TEST_SLIM" ] && skip "not a slim image"
+  run docker run --rm --pull never --platform $PLATFORM \
+                 --entrypoint sh $IMAGE -c \
+    "turnserver -o --log-file=stdout | grep 'Redis supported'"
+  [ "$status" -ne 0 ]
+}
+
 @test "PostgreSQL supported" {
+  [ -n "$TEST_SLIM" ] && skip "slim image"
   run docker run --rm --pull never --platform $PLATFORM \
                  --entrypoint sh $IMAGE -c \
     "turnserver -o --log-file=stdout | grep 'PostgreSQL supported'"
@@ -121,7 +140,16 @@ setup_file() {
   [ ! "$output" = '' ]
 }
 
+@test "PostgreSQL not supported in slim image" {
+  [ -z "$TEST_SLIM" ] && skip "not a slim image"
+  run docker run --rm --pull never --platform $PLATFORM \
+                 --entrypoint sh $IMAGE -c \
+    "turnserver -o --log-file=stdout | grep 'PostgreSQL supported'"
+  [ "$status" -ne 0 ]
+}
+
 @test "MySQL supported" {
+  [ -n "$TEST_SLIM" ] && skip "slim image"
   run docker run --rm --pull never --platform $PLATFORM \
                  --entrypoint sh $IMAGE -c \
     "turnserver -o --log-file=stdout | grep 'MySQL supported'"
@@ -129,7 +157,16 @@ setup_file() {
   [ ! "$output" = '' ]
 }
 
+@test "MySQL not supported in slim image" {
+  [ -z "$TEST_SLIM" ] && skip "not a slim image"
+  run docker run --rm --pull never --platform $PLATFORM \
+                 --entrypoint sh $IMAGE -c \
+    "turnserver -o --log-file=stdout | grep 'MySQL supported'"
+  [ "$status" -ne 0 ]
+}
+
 @test "MongoDB supported" {
+  [ -n "$TEST_SLIM" ] && skip "slim image"
   run docker run --rm --pull never --platform $PLATFORM \
                  --entrypoint sh $IMAGE -c \
     "turnserver -o --log-file=stdout | grep 'MongoDB supported'"
@@ -137,7 +174,16 @@ setup_file() {
   [ ! "$output" = '' ]
 }
 
+@test "MongoDB not supported in slim image" {
+  [ -z "$TEST_SLIM" ] && skip "not a slim image"
+  run docker run --rm --pull never --platform $PLATFORM \
+                 --entrypoint sh $IMAGE -c \
+    "turnserver -o --log-file=stdout | grep 'MongoDB supported'"
+  [ "$status" -ne 0 ]
+}
+
 @test "Prometheus supported" {
+  [ -n "$TEST_SLIM" ] && skip "slim image"
   # Support of Prometheus is not displayed in the output,
   # but using --prometheus flag does the job.
   run docker run --rm --pull never --platform $PLATFORM \
