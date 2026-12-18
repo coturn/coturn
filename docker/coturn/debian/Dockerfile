@@ -20,14 +20,21 @@ RUN apt-get update \
             autoconf ca-certificates coreutils g++ git libtool make pkg-config \
  && update-ca-certificates
 
+# Build without the user database backends (SQLite, PostgreSQL, MySQL, Redis,
+# MongoDB) and Prometheus, if `coturn_slim` is `yes`.
+ARG coturn_slim=no
+
 # Install Coturn build dependencies.
 RUN apt-get install -y --no-install-recommends --no-install-suggests \
             libevent-dev \
             libssl-dev \
+ && if [ "${coturn_slim}" != 'yes' ]; then true \
+ && apt-get install -y --no-install-recommends --no-install-suggests \
             libpq-dev libmariadb-dev libsqlite3-dev sqlite3 \
             libhiredis-dev \
             libmongoc-dev \
-            libmicrohttpd-dev
+            libmicrohttpd-dev \
+ && true; fi
 
 # Prepare local Coturn sources for building.
 COPY CMakeLists.txt \
@@ -98,6 +105,8 @@ RUN chown -R nobody:nogroup /out/var/lib/coturn/
 # https://hub.docker.com/_/debian
 FROM debian:${debian_ver}-slim AS runtime
 
+ARG coturn_slim=no
+
 # Update system packages.
 RUN apt-get update \
  && apt-get upgrade -y \
@@ -110,10 +119,13 @@ RUN apt-get update \
             libevent-2.1-7t64 libevent-core-2.1-7t64 libevent-extra-2.1-7t64 \
             libevent-openssl-2.1-7t64 libevent-pthreads-2.1-7t64 \
             libssl3t64 \
+ && if [ "${coturn_slim}" != 'yes' ]; then true \
+ && apt-get install -y --no-install-recommends --no-install-suggests \
             libpq5 libmariadb3 libsqlite3-0 \
             libhiredis1.1.0 \
             libmongoc-1.0-0t64 \
             libmicrohttpd12t64 \
+ && true; fi \
  # Install `dig` tool for `detect-external-ip.sh`.
  && apt-get install -y --no-install-recommends --no-install-suggests \
             dnsutils \

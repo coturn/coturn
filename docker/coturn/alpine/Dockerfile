@@ -20,15 +20,22 @@ RUN apk update \
         autoconf ca-certificates coreutils g++ git libtool make \
  && update-ca-certificates
 
+# Build without the user database backends (SQLite, PostgreSQL, MySQL, Redis,
+# MongoDB) and Prometheus, if `coturn_slim` is `yes`.
+ARG coturn_slim=no
+
 # Install Coturn build dependencies.
 RUN apk add --no-cache \
         linux-headers \
         libevent-dev \
         openssl-dev \
+ && if [ "${coturn_slim}" != 'yes' ]; then true \
+ && apk add --no-cache \
         postgresql-dev mariadb-connector-c-dev sqlite-dev \
         hiredis-dev \
         mongo-c-driver-dev \
-        libmicrohttpd-dev
+        libmicrohttpd-dev \
+ && true; fi
 
 # Prepare local Coturn sources for building.
 COPY CMakeLists.txt \
@@ -99,6 +106,8 @@ RUN chown -R nobody:nogroup /out/var/lib/coturn/
 # https://hub.docker.com/_/alpine
 FROM alpine:${alpine_ver} AS runtime
 
+ARG coturn_slim=no
+
 # Update system packages.
 RUN apk update \
  && apk upgrade \
@@ -108,10 +117,13 @@ RUN apk update \
  && apk add --no-cache \
         libevent \
         libcrypto3 libssl3 \
+ && if [ "${coturn_slim}" != 'yes' ]; then true \
+ && apk add --no-cache \
         libpq mariadb-connector-c sqlite-libs \
         hiredis \
         mongo-c-driver \
         libmicrohttpd \
+ && true; fi \
  # Install `bash` for `docker-entrypoint.sh`.
  && apk add --no-cache \
         bash \
