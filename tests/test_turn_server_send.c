@@ -128,6 +128,7 @@ int ioa_socket_tobeclosed(const ioa_socket_handle s) { return ((const test_socke
 /* What the server decided to relay, captured instead of sent. */
 static struct {
   int calls;
+  bool skip;
   ioa_addr dest;
   size_t len;
   uint8_t payload[1500];
@@ -152,7 +153,7 @@ int send_data_from_ioa_socket_nbh(ioa_socket_handle s, ioa_addr *dest_addr, ioa_
   }
   memcpy(sent_capture.payload, ioa_network_buffer_data(nbh), sent_capture.len);
   if (skip) {
-    *skip = 0;
+    *skip = sent_capture.skip;
   }
   /* The real send takes ownership of nbh and releases it. */
   ioa_network_buffer_delete(NULL, nbh);
@@ -1449,6 +1450,15 @@ static void test_reply_ratelimit_enforce_438_is_not_a_dropped_401(void) {
   TEST_ASSERT_EQUAL_INT(0, dropped_401_reports);
 }
 
+static void test_write_client_connection_excludes_skipped_writes(void) {
+  ss.client_socket = (ioa_socket_handle)&client_socket_v4;
+  test_nbh.len = 120;
+  sent_capture.skip = true;
+  TEST_ASSERT_EQUAL_INT(120, write_client_connection(&server, &ss, &test_nbh, TTL_IGNORE, TOS_IGNORE));
+  TEST_ASSERT_EQUAL_UINT32(0, ss.sent_packets);
+  TEST_ASSERT_EQUAL_UINT32(0, ss.sent_bytes);
+}
+
 static void test_write_client_connection_counts_sent_bytes(void) {
   ss.client_socket = (ioa_socket_handle)&client_socket_v4;
   test_nbh.len = 120;
@@ -1675,6 +1685,7 @@ int main(void) {
   RUN_TEST(test_reply_ratelimit_observe_sends_over_the_limit);
   RUN_TEST(test_reply_ratelimit_enforce_suppresses_over_the_limit);
   RUN_TEST(test_reply_ratelimit_enforce_438_is_not_a_dropped_401);
+  RUN_TEST(test_write_client_connection_excludes_skipped_writes);
   RUN_TEST(test_write_client_connection_counts_sent_bytes);
   RUN_TEST(test_noauth_udp_without_allocation_is_reaped);
   RUN_TEST(test_long_term_udp_without_allocation_is_not_reaped);

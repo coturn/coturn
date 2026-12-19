@@ -105,6 +105,18 @@ turn_total_allocations{type="TCP",protocol="tcp",family="ipv6"} 3
 count split into TCP/UDP and IPv4/IPv6. `sum(turn_total_allocations)` is still
 the total.
 
+## TCP/TLS client write queue drops
+
+| Counter | What it counts |
+|---|---|
+| `turn_udp_to_tcp_write_dropped_packets_total` | Writes dropped because the TCP/TLS client queue would reach or exceed `--udp-to-tcp-write-limit`. |
+| `turn_udp_to_tcp_write_dropped_bytes_total` | Bytes in those writes, including TURN framing and excluding TLS overhead. |
+
+The counters cover relayed UDP data and TURN control replies on the same
+connection. Bandwidth quota drops and TCP relay backpressure are excluded.
+Each relay engine reports deltas once per second. Verbose mode also logs
+one summary per engine per interval with drops, even without Prometheus.
+
 ## UDP 401 mitigation metrics
 
 When the optional UDP 401 response rate limit is enabled, use:

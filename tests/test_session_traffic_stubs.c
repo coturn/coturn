@@ -32,8 +32,6 @@ LINK_STUB(mp_peer_table_deregister_session)
 LINK_STUB(mp_peer_table_init)
 LINK_STUB(mp_peer_table_lookup)
 LINK_STUB(mp_peer_table_register)
-LINK_STUB(prom_flush_401_counters)
-LINK_STUB(prom_flush_udp_counters)
 LINK_STUB(prom_inc_allocation)
 LINK_STUB(prom_inc_stun_binding_error)
 LINK_STUB(prom_inc_stun_binding_request)
@@ -47,6 +45,3 @@ LINK_STUB(turnipports_allocate_even)
 LINK_STUB(turnipports_release)
 LINK_STUB(ur_addr_map_del)
 LINK_STUB(ur_addr_map_put)
-
-/* Oversized stand-in for turn_params_t; the tested paths never read its fields. */
-unsigned char turn_params[16384];
