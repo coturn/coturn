@@ -247,16 +247,23 @@ turn_time_t get_turn_server_time(turn_turnserver *server) {
 
 /////////////////// quota //////////////////////
 
+/* Take one allocation-quota unit for username in realm. */
+static int turn_charge_quota(ts_ur_super_session *ss, uint8_t *username, const uint8_t *realm) {
+  if (!ss || !ss->server || !((turn_turnserver *)ss->server)->chquotacb || !username || !realm) {
+    return 0;
+  }
+
+  if (((turn_turnserver *)ss->server)->ct == TURN_CREDENTIALS_LONG_TERM && !(ss->origin_set)) {
+    return -1;
+  }
+
+  return (((turn_turnserver *)ss->server)->chquotacb)(username, ss->oauth, (uint8_t *)realm);
+}
+
 static int inc_quota(ts_ur_super_session *ss, uint8_t *username) {
   if (ss && !(ss->quota_used) && ss->server && ((turn_turnserver *)ss->server)->chquotacb && username) {
 
-    if (((turn_turnserver *)ss->server)->ct == TURN_CREDENTIALS_LONG_TERM) {
-      if (!(ss->origin_set)) {
-        return -1;
-      }
-    }
-
-    if ((((turn_turnserver *)ss->server)->chquotacb)(username, ss->oauth, (uint8_t *)ss->realm_options.name) < 0) {
+    if (turn_charge_quota(ss, username, ss->realm_options.name) < 0) {
 
       return -1;
 
@@ -264,6 +271,8 @@ static int inc_quota(ts_ur_super_session *ss, uint8_t *username) {
 
       STRCPY(ss->username, username);
 
+      /* Publish the key before marking the charge in use. */
+      STRCPY(ss->quota_username, username);
       ss->quota_used = 1;
     }
   }
@@ -276,8 +285,26 @@ static void dec_quota(ts_ur_super_session *ss) {
 
     ss->quota_used = 0;
 
-    (((turn_turnserver *)ss->server)->raqcb)(ss->username, ss->oauth, (uint8_t *)ss->realm_options.name);
+    (((turn_turnserver *)ss->server)->raqcb)(ss->quota_username, ss->oauth, (uint8_t *)ss->realm_options.name);
   }
+}
+
+/* Move the allocation's charge into realm under the identity that took it. The
+ * replacement is charged before the old one is dropped, so a rejected recharge
+ * leaves the allocation counted in its current realm. */
+static int turn_move_quota(ts_ur_super_session *ss, uint8_t *realm) {
+  if (!ss || !ss->quota_used || !realm || !strcmp((char *)realm, (char *)ss->realm_options.name)) {
+    return 0;
+  }
+
+  if (turn_charge_quota(ss, ss->quota_username, realm) < 0) {
+    return -1;
+  }
+
+  dec_quota(ss);
+  ss->quota_used = 1;
+
+  return 0;
 }
 
 static void dec_bps(ts_ur_super_session *ss) {
@@ -1675,15 +1702,12 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
   return 0;
 }
 
-/* Copy orig_ss's auth context onto ss. acquire_quota controls whether ss takes
- * an allocation quota unit under the copied identity: pass true when ss is the
- * session that will own the allocation, false when orig_ss already holds the
- * allocation's single quota unit (a mobility resume, where ss is only the
- * temporary resuming session and must not be charged a second time). In both
- * cases any stale charge ss held under its previous identity is released first. */
-static void copy_auth_parameters(ts_ur_super_session *orig_ss, ts_ur_super_session *ss, bool acquire_quota) {
+/* Copy orig_ss's auth context onto ss. The quota charge is deliberately left
+ * alone: it belongs to the allocation session that took it, so a mobility resume
+ * never charges the temporary resuming session and a rotated OAuth key id does
+ * not have to be re-charged mid-allocation. */
+static void copy_auth_parameters(ts_ur_super_session *orig_ss, ts_ur_super_session *ss) {
   if (orig_ss && ss) {
-    dec_quota(ss);
     memcpy(ss->nonce, orig_ss->nonce, sizeof(ss->nonce));
     ss->nonce_expiration_time = orig_ss->nonce_expiration_time;
     memcpy(&(ss->realm_options), &(orig_ss->realm_options), sizeof(ss->realm_options));
@@ -1695,9 +1719,6 @@ static void copy_auth_parameters(ts_ur_super_session *orig_ss, ts_ur_super_sessi
     ss->origin_set = orig_ss->origin_set;
     memcpy(ss->pwd, orig_ss->pwd, sizeof(ss->pwd));
     ss->oauth_expiration_time = orig_ss->oauth_expiration_time;
-    if (acquire_quota) {
-      inc_quota(ss, ss->username);
-    }
   }
 }
 
@@ -1798,11 +1819,10 @@ static ts_ur_super_session *mobile_complete_transition(turn_turnserver *server, 
 
   /* Carry the resuming session's (refreshed) auth context onto the allocation
    * session; both hold the same owner credentials after the resume. The
-   * allocation's single quota unit stays on the surviving session (acquire_quota
-   * re-checks it under the refreshed identity); the pending session was never
-   * separately charged, so its teardown below releases nothing. */
+   * allocation's quota charge stays with this session under the identity that
+   * took it, so a rotated OAuth key id is never re-charged here. */
   if (pending_ss->hmackey_set) {
-    copy_auth_parameters(pending_ss, orig_ss, true);
+    copy_auth_parameters(pending_ss, orig_ss);
   }
 
   TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO,
@@ -2026,12 +2046,12 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
             // key. Gating this on the resuming session being unauthenticated let
             // an already-authenticated session be validated against its own
             // credentials rather than the resumed allocation's owner.
-            // acquire_quota=false: orig_ss keeps holding the allocation's single
-            // quota unit for the whole mobility grace period, so charging this
-            // temporary resuming session too would double-count and reject
-            // legitimate resumes under --user-quota / --total-quota.
+            // The allocation keeps its single quota unit through the mobility
+            // grace period, so drop any charge this resuming session holds and
+            // do not charge it again.
             if (!oauth_lookup_matches_request(ss, tid, in_buffer->nbh)) {
-              copy_auth_parameters(orig_ss, ss, false);
+              dec_quota(ss);
+              copy_auth_parameters(orig_ss, ss);
             }
 
             if (check_stun_auth(server, ss, tid, resp_constructed, err_code, reason, in_buffer, nbh,
@@ -3643,9 +3663,16 @@ static void resume_processing_after_username_check(int success, turn_key_lookup_
         ss->oauth_expiration_time = oauth_expiration_time;
         memcpy(ss->pwd, pwd, sizeof(password_t));
         if (realm && realm[0] && strcmp((char *)realm, ss->realm_options.name)) {
-          dec_quota(ss);
-          get_realm_options_by_name((char *)realm, &(ss->realm_options));
-          inc_quota(ss, ss->username);
+          /* Keep the allocation counted across the transfer: charge the new
+           * realm before dropping the old one, and stay put if that is
+           * rejected. */
+          if (turn_move_quota(ss, realm) == 0) {
+            get_realm_options_by_name((char *)realm, &(ss->realm_options));
+          } else {
+            TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING,
+                          "realm transfer rejected for session %018llu: allocation quota reached\n",
+                          (unsigned long long)ss->id);
+          }
         }
       }
 
