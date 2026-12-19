@@ -981,7 +981,7 @@ int get_realm_options_by_origin(char *origin, realm_options_t *options) {
 
 static char quota_realm[STUN_MAX_REALM_SIZE + 1];
 
-static int record_quota_realm(uint8_t *username, int oauth, uint8_t *realm) {
+static int record_quota_realm(uint8_t *username, bool oauth, uint8_t *realm) {
   UNUSED_ARG(username);
   UNUSED_ARG(oauth);
   snprintf(quota_realm, sizeof(quota_realm), "%s", (char *)realm);
@@ -1017,6 +1017,135 @@ static void replay_origin_allocate(void) {
   handle_turn_command(&server, &ss, &in_buffer, &response_nbh, &response, 0);
   TEST_ASSERT_TRUE(ss.origin_set);
   TEST_ASSERT_TRUE(response);
+}
+
+static int charges, releases, bandwidth, bandwidth_requests;
+static bool deny_bandwidth;
+
+static int charge_quota(uint8_t *username, bool oauth, uint8_t *realm) {
+  TEST_ASSERT_EQUAL_STRING(SESSION_USER, username);
+  TEST_ASSERT_EQUAL(ss.quota.charged ? ss.quota.oauth : ss.oauth, oauth);
+  ++charges;
+  snprintf(quota_realm, sizeof(quota_realm), "%s", realm);
+  return 0;
+}
+
+static void release_quota(uint8_t *username, bool oauth, uint8_t *realm) {
+  TEST_ASSERT_EQUAL_STRING(SESSION_USER, username);
+  TEST_ASSERT_EQUAL(ss.quota.oauth, oauth);
+  TEST_ASSERT_EQUAL_STRING(ss.quota.realm, realm);
+  ++releases;
+}
+
+static band_limit_t record_bandwidth(band_limit_t bps, int positive) {
+  if (positive) {
+    ++bandwidth_requests;
+    if (deny_bandwidth) {
+      return 0;
+    }
+  }
+  bandwidth += positive ? (int)bps : -(int)bps;
+  return bps;
+}
+
+int get_ioa_socket_from_reservation(ioa_engine_handle e, uint64_t token, ioa_socket_handle *socket) {
+  UNUSED_ARG(e);
+  UNUSED_ARG(token);
+  *socket = NULL;
+  return -1;
+}
+
+static void begin_quota_allocate(void) {
+  begin_origin_allocate();
+  ss.origin_set = true;
+  ss.realm_options.perf_options.max_bps = 100;
+  server.chquotacb = charge_quota;
+  server.raqcb = release_quota;
+  server.allocate_bps_func = record_bandwidth;
+  charges = releases = bandwidth = bandwidth_requests = 0;
+  deny_bandwidth = false;
+}
+
+static void expect_allocate_error(int expected) {
+  finish_origin_allocate();
+  replay_origin_allocate();
+  int error = 0;
+  TEST_ASSERT_TRUE(stun_is_error_response_str(response_nbh.buf, response_nbh.len, &error, NULL, 0));
+  TEST_ASSERT_EQUAL_INT(expected, error);
+}
+
+static void test_quota_acquire_denial_leaves_session_uncharged(void) {
+  begin_quota_allocate();
+  ss.origin_set = false;
+  TEST_ASSERT_FALSE(quota_acquire(&ss, ss.username));
+  TEST_ASSERT_EQUAL_INT(0, charges);
+  ss.origin_set = true;
+  server.chquotacb = record_quota_realm;
+  TEST_ASSERT_FALSE(quota_acquire(&ss, ss.username));
+  TEST_ASSERT_FALSE(ss.quota.charged);
+}
+
+static void test_quota_tracks_original_identity(void) {
+  begin_quota_allocate();
+  ss.oauth = true;
+  TEST_ASSERT_TRUE(quota_acquire(&ss, ss.username));
+  ss.oauth = false;
+  snprintf((char *)ss.username, sizeof(ss.username), "rotated");
+  snprintf(ss.realm_options.name, sizeof(ss.realm_options.name), "%s", OTHER_REALM);
+  TEST_ASSERT_TRUE(quota_acquire(&ss, ss.username));
+  TEST_ASSERT_EQUAL_INT(1, charges);
+  TEST_ASSERT_EQUAL_STRING(SESSION_REALM, quota_realm);
+  TEST_ASSERT_EQUAL_STRING(SESSION_REALM, ss.quota.realm);
+  TEST_ASSERT_TRUE(ss.quota.oauth);
+  quota_release(&ss);
+  quota_release(&ss);
+  TEST_ASSERT_EQUAL_INT(1, releases);
+}
+
+static void test_draining_skips_quota(void) {
+  begin_quota_allocate();
+  server.is_draining = true;
+  expect_allocate_error(403);
+  TEST_ASSERT_EQUAL_INT(0, charges);
+}
+
+static void test_bandwidth_failure_returns_quota(void) {
+  begin_quota_allocate();
+  deny_bandwidth = true;
+  expect_allocate_error(486);
+  TEST_ASSERT_EQUAL_INT(1, charges);
+  TEST_ASSERT_EQUAL_INT(1, releases);
+  TEST_ASSERT_FALSE(ss.quota.charged);
+}
+
+static void add_missing_reservation(void) {
+  const uint8_t token[8] = {1};
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_RESERVATION_TOKEN, token, 8));
+}
+
+static void test_relay_failure_returns_new_reservations(void) {
+  begin_quota_allocate();
+  add_missing_reservation();
+  expect_allocate_error(508);
+  TEST_ASSERT_EQUAL_INT(1, charges);
+  TEST_ASSERT_EQUAL_INT(1, releases);
+  TEST_ASSERT_EQUAL_INT(1, bandwidth_requests);
+  TEST_ASSERT_EQUAL_INT(0, bandwidth);
+  TEST_ASSERT_EQUAL_INT(0, ss.bps);
+  TEST_ASSERT_FALSE(get_relay_session_failure(&ss.alloc, AF_INET));
+  TEST_ASSERT_FALSE(ss.quota.charged);
+}
+
+static void test_relay_failure_preserves_existing_reservations(void) {
+  begin_quota_allocate();
+  TEST_ASSERT_TRUE(quota_acquire(&ss, ss.username));
+  ss.bps = record_bandwidth(100, 1);
+  add_missing_reservation();
+  expect_allocate_error(508);
+  TEST_ASSERT_EQUAL_INT(1, charges);
+  TEST_ASSERT_EQUAL_INT(0, releases);
+  TEST_ASSERT_EQUAL_INT(100, bandwidth);
+  TEST_ASSERT_TRUE(ss.quota.charged);
 }
 
 static void test_allocate_selects_final_mapped_origin_before_invalidating(void) {
@@ -1376,7 +1505,7 @@ static void test_session_info_preserves_64_bit_traffic(void) {
   const uint64_t big = UINT64_C(4294967296);
   struct turn_session_info info = {0};
   ss.alloc.is_valid = true;
-  ss.quota_used = 1;
+  ss.quota.charged = true;
   ss.client_socket = NULL;
   ss.alloc.relay_sessions[ALLOC_IPV4_INDEX].s = NULL;
   ss.alloc.relay_sessions[ALLOC_IPV6_INDEX].s = NULL;
@@ -1440,6 +1569,12 @@ int main(void) {
   RUN_TEST(test_channel_bind_without_a_valid_allocation_reports_mismatch);
   RUN_TEST(test_channel_bind_uses_first_of_duplicate_peer_addresses);
   RUN_TEST(test_channel_bind_permits_only_the_first_peer);
+  RUN_TEST(test_quota_acquire_denial_leaves_session_uncharged);
+  RUN_TEST(test_quota_tracks_original_identity);
+  RUN_TEST(test_draining_skips_quota);
+  RUN_TEST(test_bandwidth_failure_returns_quota);
+  RUN_TEST(test_relay_failure_returns_new_reservations);
+  RUN_TEST(test_relay_failure_preserves_existing_reservations);
   RUN_TEST(test_allocate_selects_final_mapped_origin_before_invalidating);
   RUN_TEST(test_allocate_changed_origin_reloads_credentials_in_selected_realm);
   RUN_TEST(test_allocate_replay_uses_validated_oauth_realm_for_quota);

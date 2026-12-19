@@ -92,6 +92,14 @@ typedef enum {
   TURN_KEY_LOOKUP_INTEGRITY_MISMATCH,
 } turn_key_lookup_result;
 
+/* A charge belongs to the allocation even when the session changes credentials. */
+typedef struct {
+  uint8_t username[STUN_MAX_USERNAME_SIZE + 1];
+  uint8_t realm[STUN_MAX_REALM_SIZE + 1];
+  bool oauth;
+  bool charged;
+} allocation_quota_t;
+
 struct _ts_ur_super_session {
   void *server;
   turnsession_id id;
@@ -110,15 +118,12 @@ struct _ts_ur_super_session {
   uint8_t nonce[NONCE_MAX_SIZE];
   turn_time_t nonce_expiration_time;
   uint8_t username[STUN_MAX_USERNAME_SIZE + 1];
-  /* Identity charged in the realm's alloc_counters. OAuth may change username
-   * on a later Refresh, so release must use the identity that was charged. */
-  uint8_t quota_username[STUN_MAX_USERNAME_SIZE + 1];
+  allocation_quota_t quota;
   hmackey_t hmackey;
   int hmackey_set;
   /* Why the last user-key lookup failed; consumed when the 401 rejection is reported. */
   turn_key_lookup_result key_lookup_result;
   password_t pwd;
-  int quota_used;
   int oauth;
   uint64_t oauth_expiration_time;
   /* Identifies the request being resumed after an asynchronous OAuth lookup. */

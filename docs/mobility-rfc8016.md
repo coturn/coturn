@@ -128,6 +128,9 @@ Only the allocation session holds a quota unit. The resuming session is never
 charged, so a legitimate resume cannot be rejected for double-counting under
 `--user-quota` / `--total-quota`, and the allocation keeps the identity it was
 charged under even if the resumed session presents a rotated OAuth key id.
+The new key must be valid for the allocation's original realm. A key scoped to
+another realm returns 441 (Wrong Credentials). To use that realm, the client
+must create a separate allocation.
 
 ## Change 2 — Error-code conformance
 
