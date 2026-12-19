@@ -14,6 +14,9 @@ cancel active sessions within their own realm. Only superusers can change
 ORIGIN mappings, quotas, bandwidth limits, or peer IP allow and deny rules,
 including rules that apply to a single realm.
 
+See [HTTPS administrator authorization](admin-authorization.md) for the permission
+matrix and the session cancellation and configuration checks.
+
 ## Telnet CLI management interface
 
 You have a telnet interface (enabled by default) to access the turnserver process, 
