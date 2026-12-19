@@ -1606,6 +1606,7 @@ static int create_server_socket(dtls_listener_relay_server_type *server, int rep
 
     set_raw_socket_ttl_options(udp_listen_fd, server->addr.ss.sa_family);
     set_raw_socket_tos_options(udp_listen_fd, server->addr.ss.sa_family);
+    turn_socket_set_reuseport_lb(udp_listen_fd);
 
     {
       const int max_binding_time = 60;
@@ -1690,6 +1691,8 @@ static int reopen_server_socket(dtls_listener_relay_server_type *server, evutil_
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot bind listener socket to device %s. Error: %s\n", server->ifname,
                     strerror(errno));
     }
+
+    turn_socket_set_reuseport_lb(udp_listen_fd);
 
     if (addr_bind(udp_listen_fd, &server->addr, 1, 1, UDP_SOCKET) < 0) {
       char saddr[MAX_IOA_ADDR_STRING];
