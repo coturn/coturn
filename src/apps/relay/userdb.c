@@ -400,7 +400,7 @@ static char *get_real_username(char *usname) {
 /*
  * Password retrieval
  */
-int get_user_key(int in_oauth, int *out_oauth, uint64_t *oauth_expiration_time, uint8_t *usname, uint8_t *realm,
+int get_user_key(bool in_oauth, bool *out_oauth, uint64_t *oauth_expiration_time, uint8_t *usname, uint8_t *realm,
                  hmackey_t key, ioa_network_buffer_handle nbh, turn_key_lookup_result *key_lookup) {
   int ret = -1;
 
@@ -419,7 +419,7 @@ int get_user_key(int in_oauth, int *out_oauth, uint64_t *oauth_expiration_time, 
       const int len = stun_attr_get_len(sar);
       const uint8_t *value = stun_attr_get_value(sar);
 
-      *out_oauth = 1;
+      *out_oauth = true;
 
       if (len > 0 && value) {
 
@@ -663,10 +663,10 @@ int get_user_key(int in_oauth, int *out_oauth, uint64_t *oauth_expiration_time, 
   return ret;
 }
 
-uint8_t *start_user_check(turnserver_id id, turn_credential_type ct, int in_oauth, int *out_oauth, uint8_t *usname,
+uint8_t *start_user_check(turnserver_id id, turn_credential_type ct, bool in_oauth, bool *out_oauth, uint8_t *usname,
                           uint8_t *realm, get_username_resume_cb resume, ioa_net_data *in_buffer, uint64_t ctxkey,
-                          int *postpone_reply) {
-  *postpone_reply = 1;
+                          bool *postpone_reply) {
+  *postpone_reply = true;
 
   struct auth_message *am = turn_calloc(1, sizeof(*am));
   am->id = id;
@@ -687,7 +687,7 @@ uint8_t *start_user_check(turnserver_id id, turn_credential_type ct, int in_oaut
 
 /* The OAuth token carries no user identity, and this implementation resolves the
  * oauth_key row by USERNAME, so the key id is the only per-client identity we have. */
-static uint8_t *get_quota_username(uint8_t *user, int oauth) {
+static uint8_t *get_quota_username(uint8_t *user, bool oauth) {
   if (!user || !user[0]) {
     return (uint8_t *)turn_strdup("");
   }
@@ -697,7 +697,7 @@ static uint8_t *get_quota_username(uint8_t *user, int oauth) {
   return (uint8_t *)get_real_username((char *)user);
 }
 
-int check_new_allocation_quota(uint8_t *user, int oauth, uint8_t *realm) {
+int check_new_allocation_quota(uint8_t *user, bool oauth, uint8_t *realm) {
   int ret = 0;
   if (user || oauth) {
     uint8_t *username = get_quota_username(user, oauth);
@@ -738,7 +738,7 @@ int check_new_allocation_quota(uint8_t *user, int oauth, uint8_t *realm) {
   return ret;
 }
 
-void release_allocation_quota(uint8_t *user, int oauth, uint8_t *realm) {
+void release_allocation_quota(uint8_t *user, bool oauth, uint8_t *realm) {
   if (user || oauth) {
     uint8_t *username = get_quota_username(user, oauth);
     realm_params_t *rp = get_realm((char *)realm);

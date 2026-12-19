@@ -144,7 +144,7 @@ static void maybe_add_software_attribute(turn_turnserver *server, ioa_network_bu
 }
 
 /* An OAuth session is keyed by its token's 160-bit mac_key; get_user_key() rejects any other length. */
-static size_t turn_auth_hmackey_size(const turn_turnserver *server, int oauth) {
+static size_t turn_auth_hmackey_size(const turn_turnserver *server, bool oauth) {
   if (oauth) {
     return turn_oauth_hmackey_size(SHA1SIZEBYTES, SHATYPE_DEFAULT,
                                    server->oauth_legacy_mac_key && *(server->oauth_legacy_mac_key));
@@ -207,8 +207,8 @@ static void client_to_be_allocated_timeout_handler(ioa_engine_handle e, void *ar
 
 static int check_stun_auth(turn_turnserver *server, ts_ur_super_session *ss, stun_tid *tid, int *resp_constructed,
                            int *err_code, const uint8_t **reason, ioa_net_data *in_buffer,
-                           ioa_network_buffer_handle nbh, uint16_t method, int *message_integrity, int *postpone_reply,
-                           int can_resume);
+                           ioa_network_buffer_handle nbh, uint16_t method, bool *message_integrity,
+                           bool *postpone_reply, int can_resume);
 
 static int create_relay_connection(turn_turnserver *server, ts_ur_super_session *ss, uint32_t lifetime,
                                    int address_family, uint8_t transport, int even_port, uint64_t in_reservation_token,
@@ -284,7 +284,7 @@ static void dec_bps(ts_ur_super_session *ss) {
 
     if (ss->bps) {
       if (((turn_turnserver *)ss->server)->allocate_bps_func) {
-        ((turn_turnserver *)ss->server)->allocate_bps_func(ss->bps, 0);
+        ((turn_turnserver *)ss->server)->allocate_bps_func(ss->bps, false);
       }
       ss->bps = 0;
     }
@@ -1475,7 +1475,7 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
             bps = max_bps;
           }
           if (bps && (ss->bps == 0)) {
-            ss->bps = server->allocate_bps_func(bps, 1);
+            ss->bps = server->allocate_bps_func(bps, true);
             if (!(ss->bps)) {
               *err_code = 486;
               *reason = (const uint8_t *)"Allocation Bandwidth Quota Reached";
@@ -1820,7 +1820,7 @@ static void mobile_abort_transition(turn_turnserver *server, ts_ur_super_session
 
 static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss, stun_tid *tid, int *resp_constructed,
                                int *err_code, const uint8_t **reason, uint16_t *unknown_attrs, uint16_t *ua_num,
-                               ioa_net_data *in_buffer, ioa_network_buffer_handle nbh, int message_integrity,
+                               ioa_net_data *in_buffer, ioa_network_buffer_handle nbh, bool message_integrity,
                                int *no_response, int can_resume) {
 
   allocation *a = get_allocation_ss(ss);
@@ -2000,7 +2000,7 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
           } else {
 
             // Check security:
-            int postpone_reply = 0;
+            bool postpone_reply = false;
 
             // A mobility resume must be authorized by the ORIGINAL allocation's
             // owner. Unconditionally adopt the original session's credentials so
@@ -2668,7 +2668,7 @@ static int handle_turn_connect(turn_turnserver *server, ts_ur_super_session *ss,
 static int handle_turn_connection_bind(turn_turnserver *server, ts_ur_super_session *ss, stun_tid *tid,
                                        int *resp_constructed, int *err_code, const uint8_t **reason,
                                        uint16_t *unknown_attrs, uint16_t *ua_num, ioa_net_data *in_buffer,
-                                       ioa_network_buffer_handle nbh, int message_integrity, int can_resume) {
+                                       ioa_network_buffer_handle nbh, bool message_integrity, int can_resume) {
 
   allocation *a = get_allocation_ss(ss);
 
@@ -2771,7 +2771,7 @@ static int handle_turn_connection_bind(turn_turnserver *server, ts_ur_super_sess
 }
 
 int turnserver_accept_tcp_client_data_connection(turn_turnserver *server, tcp_connection_id tcid, stun_tid *tid,
-                                                 ioa_socket_handle s, int message_integrity, ioa_net_data *in_buffer,
+                                                 ioa_socket_handle s, bool message_integrity, ioa_net_data *in_buffer,
                                                  int can_resume) {
   if (!server) {
     return -1;
@@ -2805,7 +2805,7 @@ int turnserver_accept_tcp_client_data_connection(turn_turnserver *server, tcp_co
           err_code = 404;
         } else {
           // Check security:
-          int postpone_reply = 0;
+          bool postpone_reply = false;
           check_stun_auth(server, ss, tid, &resp_constructed, &err_code, &reason, in_buffer, nbh,
                           STUN_METHOD_CONNECTION_BIND, &message_integrity, &postpone_reply, can_resume);
 
@@ -3599,7 +3599,7 @@ static int create_challenge_response(ts_ur_super_session *ss, stun_tid *tid, int
 /* The OAuth lookup has already verified integrity. Sign the rejection with
  * the presented key without installing it on the surviving allocation. */
 static void reject_wrong_realm(turn_turnserver *server, ts_ur_super_session *ss, ioa_network_buffer_handle request,
-                               uint16_t method, int oauth, hmackey_t key, password_t pwd) {
+                               uint16_t method, bool oauth, hmackey_t key, password_t pwd) {
   ioa_network_buffer_handle reply = ioa_network_buffer_allocate(server->e);
   if (!reply) {
     return;
@@ -3625,7 +3625,7 @@ static void reject_wrong_realm(turn_turnserver *server, ts_ur_super_session *ss,
   write_client_connection(server, ss, reply, TTL_IGNORE, TOS_IGNORE);
 }
 
-static void resume_processing_after_username_check(int success, turn_key_lookup_result key_lookup, int oauth,
+static void resume_processing_after_username_check(bool success, turn_key_lookup_result key_lookup, bool oauth,
                                                    uint64_t oauth_expiration_time, hmackey_t hmackey, password_t pwd,
                                                    turn_turnserver *server, uint64_t ctxkey, ioa_net_data *in_buffer,
                                                    uint8_t *realm) {
@@ -3643,7 +3643,7 @@ static void resume_processing_after_username_check(int success, turn_key_lookup_
                                     ioa_network_buffer_get_size(in_buffer->nbh), &ss->oauth_lookup_tid);
           memcpy(ss->oauth_lookup_token_hash, hash, sizeof(hash));
           ss->oauth_lookup_done = true;
-          ss->oauth_lookup_success = success != 0;
+          ss->oauth_lookup_success = success;
         }
       }
 
@@ -3659,7 +3659,7 @@ static void resume_processing_after_username_check(int success, turn_key_lookup_
       } else {
         if (success) {
           memcpy(ss->hmackey, hmackey, sizeof(hmackey_t));
-          ss->hmackey_set = 1;
+          ss->hmackey_set = true;
           ss->oauth = oauth;
           ss->oauth_expiration_time = oauth_expiration_time;
           memcpy(ss->pwd, pwd, sizeof(password_t));
@@ -3680,8 +3680,8 @@ static void resume_processing_after_username_check(int success, turn_key_lookup_
 
 static int check_stun_auth(turn_turnserver *server, ts_ur_super_session *ss, stun_tid *tid, int *resp_constructed,
                            int *err_code, const uint8_t **reason, ioa_net_data *in_buffer,
-                           ioa_network_buffer_handle nbh, uint16_t method, int *message_integrity, int *postpone_reply,
-                           int can_resume) {
+                           ioa_network_buffer_handle nbh, uint16_t method, bool *message_integrity,
+                           bool *postpone_reply, int can_resume) {
   uint8_t usname[STUN_MAX_USERNAME_SIZE + 1];
   uint8_t nonce[STUN_MAX_NONCE_SIZE + 1];
   uint8_t realm[STUN_MAX_REALM_SIZE + 1];
@@ -3832,7 +3832,7 @@ static int check_stun_auth(turn_turnserver *server, ts_ur_super_session *ss, stu
       if (ss->oauth) {
         /* Keep the current credentials until the token and its realm are verified. */
         if (!server->oauth || (method != STUN_METHOD_ALLOCATE && method != STUN_METHOD_REFRESH)) {
-          ss->hmackey_set = 0;
+          ss->hmackey_set = false;
           STRCPY(ss->username, usname);
         }
       } else {
@@ -4010,7 +4010,7 @@ static int check_stun_auth(turn_turnserver *server, ts_ur_super_session *ss, stu
   if (ss->oauth && (method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH)) {
     STRCPY(ss->username, usname);
   }
-  *message_integrity = 1;
+  *message_integrity = true;
 
   return 0;
 }
@@ -4059,7 +4059,7 @@ static void set_alternate_server(turn_server_addrs_list_t *asl, const ioa_addr *
 static void apply_origin_realm(ts_ur_super_session *ss, const realm_options_t *options) {
   if (strcmp(ss->realm_options.name, options->name) != 0) {
     /* A cached credential can only authenticate requests in its original realm. */
-    ss->hmackey_set = 0;
+    ss->hmackey_set = false;
     memset(ss->hmackey, 0, sizeof(ss->hmackey));
     memset(ss->pwd, 0, sizeof(ss->pwd));
   }
@@ -4073,7 +4073,7 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
   int err_code = 0;
   const uint8_t *reason = NULL;
   int no_response = 0;
-  int message_integrity = 0;
+  bool message_integrity = false;
 
   if (!(ss->client_socket)) {
     return -1;
@@ -4258,7 +4258,7 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
           ;
         } else if (!(*(server->mobility)) || (method != STUN_METHOD_REFRESH) ||
                    is_allocation_valid(get_allocation_ss(ss))) {
-          int postpone_reply = 0;
+          bool postpone_reply = false;
           check_stun_auth(server, ss, &tid, resp_constructed, &err_code, &reason, in_buffer, nbh, method,
                           &message_integrity, &postpone_reply, can_resume);
           if (postpone_reply) {
@@ -4266,7 +4266,7 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
           }
           /* Pin origin only after the request was authenticated (MESSAGE-INTEGRITY validated). */
           if (!err_code && message_integrity && (method == STUN_METHOD_ALLOCATE)) {
-            ss->origin_set = 1;
+            ss->origin_set = true;
           }
         }
       }
@@ -5699,7 +5699,7 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
                       ip_range_list_t *ip_whitelist, ip_range_list_t *ip_blacklist,
                       send_socket_to_relay_cb send_socket_to_relay, bool *secure_stun, bool *mobility, int server_relay,
                       send_turn_session_info_cb send_turn_session_info, send_https_socket_cb send_https_socket,
-                      int sock_buf_size, allocate_bps_cb allocate_bps_func, int oauth, const char *oauth_server_name,
+                      int sock_buf_size, allocate_bps_cb allocate_bps_func, bool oauth, const char *oauth_server_name,
                       const char *acme_redirect, ALLOCATION_DEFAULT_ADDRESS_FAMILY allocation_default_address_family,
                       bool *log_binding, bool *stun_backward_compatibility, bool *rfc5766_channel_numbers,
                       bool *rfc3489_compatibility, bool *respond_http_unsupported, bool include_reason_string,

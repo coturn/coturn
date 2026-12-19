@@ -82,8 +82,8 @@ void update_o_to_realm(ur_string_map *o_to_realm_new);
 struct auth_message {
   turnserver_id id;
   turn_credential_type ct;
-  int in_oauth;
-  int out_oauth;
+  bool in_oauth;
+  bool out_oauth;
   uint64_t oauth_expiration_time;
   uint8_t username[STUN_MAX_USERNAME_SIZE + 1];
   uint8_t realm[STUN_MAX_REALM_SIZE + 1];
@@ -92,7 +92,7 @@ struct auth_message {
   get_username_resume_cb resume_func;
   ioa_net_data in_buffer;
   uint64_t ctxkey;
-  int success;
+  bool success;
   turn_key_lookup_result key_lookup;
 };
 
@@ -183,13 +183,13 @@ void add_to_secrets_list(secrets_list_t *sl, const char *elem);
 /////////// USER DB CHECK //////////////////
 
 /* On failure, *key_lookup tells the caller why the lookup failed. */
-int get_user_key(int in_oauth, int *out_oauth, uint64_t *oauth_expiration_time, uint8_t *uname, uint8_t *realm,
+int get_user_key(bool in_oauth, bool *out_oauth, uint64_t *oauth_expiration_time, uint8_t *uname, uint8_t *realm,
                  hmackey_t key, ioa_network_buffer_handle nbh, turn_key_lookup_result *key_lookup);
-uint8_t *start_user_check(turnserver_id id, turn_credential_type ct, int in_oauth, int *out_oauth, uint8_t *usname,
+uint8_t *start_user_check(turnserver_id id, turn_credential_type ct, bool in_oauth, bool *out_oauth, uint8_t *usname,
                           uint8_t *realm, get_username_resume_cb resume, ioa_net_data *in_buffer, uint64_t ctxkey,
-                          int *postpone_reply);
-int check_new_allocation_quota(uint8_t *username, int oauth, uint8_t *realm);
-void release_allocation_quota(uint8_t *username, int oauth, uint8_t *realm);
+                          bool *postpone_reply);
+int check_new_allocation_quota(uint8_t *username, bool oauth, uint8_t *realm);
+void release_allocation_quota(uint8_t *username, bool oauth, uint8_t *realm);
 
 /////////// Handle user DB /////////////////
 
