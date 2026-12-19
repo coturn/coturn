@@ -895,10 +895,23 @@ static ts_ur_super_session *get_session_from_map(turn_turnserver *server, turnse
   return ss;
 }
 
-void turn_cancel_session(turn_turnserver *server, turnsession_id sid) {
+/* Check ownership on the relay thread. The admin session list is an asynchronous snapshot. */
+static bool can_cancel_session(const ts_ur_super_session *ts, const admin_authorization_t *auth) {
+  if (!auth) {
+    return false;
+  }
+  if (auth->scope == ADMIN_SCOPE_GLOBAL) {
+    return true;
+  }
+  return auth->scope == ADMIN_SCOPE_REALM && auth->realm[0] && is_allocation_valid(&ts->alloc) &&
+         !ts->to_be_closed && ts->quota.charged && !strcmp(auth->realm, (const char *)ts->quota.realm) &&
+         !strcmp(auth->realm, ts->realm_options.name);
+}
+
+void turn_cancel_session(turn_turnserver *server, turnsession_id sid, const admin_authorization_t *auth) {
   if (server) {
     ts_ur_super_session *ts = get_session_from_map(server, sid);
-    if (ts) {
+    if (ts && can_cancel_session(ts, auth)) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Session to be forcefully canceled (session %018llu)\n",
                     (unsigned long long)sid);
       shutdown_client_connection(server, ts, 0, "Forceful shutdown");

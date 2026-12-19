@@ -718,12 +718,16 @@ err:
   return ret;
 }
 
-int send_session_cancellation_to_relay(turnsession_id sid) {
+int send_session_cancellation_to_relay(turnsession_id sid, const admin_authorization_t *auth) {
   int ret = 0;
 
   struct message_to_relay sm;
   memset(&sm, 0, sizeof(struct message_to_relay));
+  if (!auth || !sid || sid / TURN_SESSION_ID_FACTOR > UINT8_MAX) {
+    return -1;
+  }
   sm.t = RMT_CANCEL_SESSION;
+  sm.m.csm.auth = *auth;
 
   const turnserver_id id = (turnserver_id)(sid / TURN_SESSION_ID_FACTOR);
 
@@ -740,7 +744,7 @@ int send_session_cancellation_to_relay(turnsession_id sid) {
   {
     struct evbuffer *output = bufferevent_get_output(rs->out_buf);
     if (output) {
-      evbuffer_add(output, &sm, sizeof(struct message_to_relay));
+      ret = evbuffer_add(output, &sm, sizeof(sm));
     } else {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Empty output buffer\n", __FUNCTION__);
       ret = -1;
@@ -757,7 +761,7 @@ static int handle_relay_message(relay_server_handle rs, struct message_to_relay 
     switch (sm->t) {
 
     case RMT_CANCEL_SESSION: {
-      turn_cancel_session(&(rs->server), sm->m.csm.id);
+      turn_cancel_session(&rs->server, sm->m.csm.id, &sm->m.csm.auth);
     } break;
     case RMT_SOCKET: {
 

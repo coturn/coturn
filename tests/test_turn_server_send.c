@@ -1570,8 +1570,68 @@ const char *get_ioa_socket_tls_cipher(ioa_socket_handle s) {
   return "";
 }
 
+static void test_cancellation_checks_live_allocation_owner(void) {
+  const admin_authorization_t owner = {.scope = ADMIN_SCOPE_REALM, .realm = "alpha"};
+  const admin_authorization_t other = {.scope = ADMIN_SCOPE_REALM, .realm = "beta"};
+  const admin_authorization_t global = {.scope = ADMIN_SCOPE_GLOBAL};
+  const admin_authorization_t missing = {0};
+  const admin_authorization_t empty = {.scope = ADMIN_SCOPE_REALM};
+  strcpy(ss.realm_options.name, "alpha");
+  strcpy((char *)ss.quota.realm, "alpha");
+  ss.quota.charged = true;
+  TEST_ASSERT_TRUE(can_cancel_session(&ss, &owner));
+  TEST_ASSERT_TRUE(can_cancel_session(&ss, &global));
+  TEST_ASSERT_FALSE(can_cancel_session(&ss, &missing));
+  TEST_ASSERT_FALSE(can_cancel_session(&ss, NULL));
+  TEST_ASSERT_FALSE(can_cancel_session(&ss, &empty));
+
+  server.sessions_map = ur_map_create();
+  ss.id = 42;
+  ur_map_put(server.sessions_map, ss.id, (ur_map_value_type)&ss);
+  turn_cancel_session(&server, ss.id, &other);
+  TEST_ASSERT_EQUAL_PTR(&ss, get_session_from_map(&server, ss.id));
+  TEST_ASSERT_EQUAL_PTR(&client_socket_v4, ss.client_socket);
+  TEST_ASSERT_TRUE(ss.quota.charged);
+  TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
+  ur_map_free(&server.sessions_map);
+
+  strcpy(ss.realm_options.name, "beta");
+  TEST_ASSERT_FALSE(can_cancel_session(&ss, &owner));
+  TEST_ASSERT_FALSE(can_cancel_session(&ss, &other));
+  strcpy(ss.realm_options.name, "alpha");
+  ss.quota.charged = false;
+  TEST_ASSERT_FALSE(can_cancel_session(&ss, &owner));
+  ss.quota.charged = true;
+  ss.alloc.is_valid = false;
+  TEST_ASSERT_FALSE(can_cancel_session(&ss, &owner));
+}
+
+static void test_authorized_cancellation_removes_session(void) {
+  const admin_authorization_t scopes[] = {{.scope = ADMIN_SCOPE_REALM, .realm = "alpha"},
+                                          {.scope = ADMIN_SCOPE_GLOBAL}};
+  server.sessions_map = ur_map_create();
+  for (size_t i = 0; i < sizeof(scopes) / sizeof(scopes[0]); ++i) {
+    ts_ur_super_session *target = calloc(1, sizeof(*target));
+    TEST_ASSERT_NOT_NULL(target);
+    target->server = &server;
+    target->id = 42;
+    target->client_socket = (ioa_socket_handle)&client_socket_v4;
+    init_allocation(target, &target->alloc, NULL);
+    set_allocation_valid(&target->alloc, true);
+    target->quota.charged = true;
+    strcpy(target->realm_options.name, "alpha");
+    strcpy((char *)target->quota.realm, "alpha");
+    ur_map_put(server.sessions_map, 42, (ur_map_value_type)target);
+    turn_cancel_session(&server, 42, &scopes[i]);
+    TEST_ASSERT_NULL(get_session_from_map(&server, 42));
+  }
+  ur_map_free(&server.sessions_map);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_authorized_cancellation_removes_session);
+  RUN_TEST(test_cancellation_checks_live_allocation_owner);
   RUN_TEST(test_session_info_preserves_64_bit_traffic);
   RUN_TEST(test_send_relays_payload_to_the_permitted_peer);
   RUN_TEST(test_send_uses_first_of_duplicate_peer_addresses);

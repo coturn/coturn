@@ -16,6 +16,12 @@ function(coturn_add_test name)
     set(COTURN_TEST_TARGETS ${COTURN_TEST_TARGETS} PARENT_SCOPE)
 endfunction()
 
+if(TARGET test_admin_realm)
+    target_link_libraries(test_admin_realm PRIVATE unity)
+    add_test(NAME test_admin_realm COMMAND test_admin_realm)
+    list(APPEND COTURN_TEST_TARGETS test_admin_realm)
+endif()
+
 coturn_add_test(test_ioaddr)
 coturn_add_test(test_stun_msg)
 
