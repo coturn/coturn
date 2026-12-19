@@ -283,7 +283,7 @@ typedef struct _turn_params_ {
 
   char oauth_server_name[1025];
   char domain[1025];
-  bool oauth;
+  int oauth;
 
   /////////////// AUX SERVERS ////////////////
 

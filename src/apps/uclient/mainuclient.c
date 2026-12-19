@@ -107,7 +107,7 @@ bool dual_allocation = false;
 bool unique_client_ports = false;
 uclient_load_mode load_mode = UCLIENT_LOAD_MODE_NONE;
 
-bool oauth = false;
+int oauth = 0;
 oauth_key okey_array[3];
 
 static oauth_key_data_raw okdr_array[3] = {
@@ -274,7 +274,7 @@ int main(int argc, char **argv) {
     switch (c) {
     case 'J': {
 
-      oauth = true;
+      oauth = 1;
 
       oauth_key_data okd_array[3];
       convert_oauth_key_data_raw(&okdr_array[0], &okd_array[0]);

@@ -1013,7 +1013,7 @@ static void authenticate_session(void) {
   TEST_ASSERT_TRUE(stun_produce_integrity_key_str((const uint8_t *)SESSION_USER, (const uint8_t *)SESSION_REALM,
                                                   (const uint8_t *)"secret", session_key, SHATYPE_DEFAULT));
   memcpy(ss.hmackey, session_key, sizeof(hmackey_t));
-  ss.hmackey_set = true;
+  ss.hmackey_set = 1;
 }
 
 /* Builds a ConnectionBind request signed with the session's key, naming
@@ -1030,7 +1030,7 @@ static void make_connection_bind(const char *realm) {
 
 /* Drives check_stun_auth() over the fixture buffer for `method`. Returns the
  * err_code; message_integrity reports whether the request authenticated. */
-static int run_check_stun_auth(uint16_t method, bool *message_integrity) {
+static int run_check_stun_auth(uint16_t method, int *message_integrity) {
   ioa_net_data in_buffer;
   memset(&in_buffer, 0, sizeof(in_buffer));
   in_buffer.nbh = &test_nbh;
@@ -1042,8 +1042,8 @@ static int run_check_stun_auth(uint16_t method, bool *message_integrity) {
 
   int err_code = 0;
   int resp_constructed = 0;
-  bool integrity = false;
-  bool postpone_reply = false;
+  int integrity = 0;
+  int postpone_reply = 0;
   const uint8_t *reason = NULL;
 
   check_stun_auth(&server, &ss, &tid, &resp_constructed, &err_code, &reason, &in_buffer, &response_nbh, method,
@@ -1059,9 +1059,9 @@ static void check_allocate_credentials(const char *realm, hmackey_t key, int exp
   TEST_ASSERT_TRUE(stun_attr_add_integrity_by_key_str(test_nbh.buf, &msg_len, (const uint8_t *)SESSION_USER,
                                                       (const uint8_t *)realm, key, ss.nonce, SHATYPE_DEFAULT));
   msg_finish();
-  bool integrity = false;
+  int integrity = 0;
   TEST_ASSERT_EQUAL_INT(expected_error, run_check_stun_auth(STUN_METHOD_ALLOCATE, &integrity));
-  TEST_ASSERT_EQUAL(expected_error == 0, integrity);
+  TEST_ASSERT_EQUAL_INT(expected_error == 0, integrity);
 }
 
 static void test_origin_realm_change_discards_cached_credentials(void) {
@@ -1085,7 +1085,7 @@ static void test_origin_realm_change_discards_cached_credentials(void) {
   TEST_ASSERT_TRUE(stun_produce_integrity_key_str((const uint8_t *)SESSION_USER, (const uint8_t *)OTHER_REALM,
                                                   (const uint8_t *)"other-secret", new_key, SHATYPE_DEFAULT));
   memcpy(ss.hmackey, new_key, sizeof(new_key));
-  ss.hmackey_set = true;
+  ss.hmackey_set = 1;
   check_allocate_credentials(OTHER_REALM, new_key, 0);
 }
 
@@ -1170,7 +1170,7 @@ static void release_quota(uint8_t *username, bool oauth, uint8_t *realm) {
   ++releases;
 }
 
-static band_limit_t record_bandwidth(band_limit_t bps, bool positive) {
+static band_limit_t record_bandwidth(band_limit_t bps, int positive) {
   if (positive) {
     ++bandwidth_requests;
     if (deny_bandwidth) {
@@ -1272,7 +1272,7 @@ static void test_relay_failure_returns_new_reservations(void) {
 static void test_relay_failure_preserves_existing_reservations(void) {
   begin_quota_allocate();
   TEST_ASSERT_TRUE(quota_acquire(&ss, ss.username));
-  ss.bps = record_bandwidth(100, true);
+  ss.bps = record_bandwidth(100, 1);
   add_missing_reservation();
   expect_allocate_error(508);
   TEST_ASSERT_EQUAL_INT(1, charges);
@@ -1294,10 +1294,10 @@ static void test_allocate_selects_final_mapped_origin_before_invalidating(void) 
   TEST_ASSERT_EQUAL_STRING(SESSION_REALM, quota_realm);
 }
 
-static uint8_t *lookup_changed_origin_credentials(turnserver_id id, turn_credential_type ct, bool in_oauth,
-                                                  bool *out_oauth, uint8_t *username, uint8_t *realm,
+static uint8_t *lookup_changed_origin_credentials(turnserver_id id, turn_credential_type ct, int in_oauth,
+                                                  int *out_oauth, uint8_t *username, uint8_t *realm,
                                                   get_username_resume_cb resume, ioa_net_data *in_buffer,
-                                                  uint64_t ctxkey, bool *postpone_reply) {
+                                                  uint64_t ctxkey, int *postpone_reply) {
   UNUSED_ARG(id);
   UNUSED_ARG(ct);
   UNUSED_ARG(in_oauth);
@@ -1310,7 +1310,7 @@ static uint8_t *lookup_changed_origin_credentials(turnserver_id id, turn_credent
   TEST_ASSERT_FALSE(ss.hmackey_set);
   TEST_ASSERT_EQUAL_UINT8(0, ss.pwd[0]);
   snprintf(last_realm_lookup, sizeof(last_realm_lookup), "%s", (char *)realm);
-  *postpone_reply = true;
+  *postpone_reply = 1;
   return NULL;
 }
 
@@ -1364,7 +1364,7 @@ static void test_allocate_changed_origin_reloads_credentials_in_selected_realm(v
 
   /* Model the asynchronous lookup callback installing the selected realm's key. */
   memcpy(ss.hmackey, new_key, sizeof(new_key));
-  ss.hmackey_set = true;
+  ss.hmackey_set = 1;
   replay_origin_allocate();
   TEST_ASSERT_EQUAL_STRING(OTHER_REALM, quota_realm);
   TEST_ASSERT_EQUAL_MEMORY(new_key, ss.hmackey, sizeof(new_key));
@@ -1372,7 +1372,7 @@ static void test_allocate_changed_origin_reloads_credentials_in_selected_realm(v
 
 static void test_allocate_replay_uses_validated_oauth_realm_for_quota(void) {
   begin_origin_allocate();
-  server.oauth = ss.oauth = true;
+  server.oauth = ss.oauth = 1;
   ss.oauth_expiration_time = time(NULL) + 600;
   const uint8_t token[] = {1, 2, 3};
   TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_OAUTH_ACCESS_TOKEN, token, sizeof(token)));
@@ -1397,9 +1397,9 @@ static void test_connection_bind_in_the_allocations_realm_authenticates(void) {
   authenticate_session();
   make_connection_bind(SESSION_REALM);
 
-  bool integrity = false;
+  int integrity = 0;
   TEST_ASSERT_EQUAL_INT(0, run_check_stun_auth(STUN_METHOD_CONNECTION_BIND, &integrity));
-  TEST_ASSERT_TRUE(integrity);
+  TEST_ASSERT_EQUAL_INT(1, integrity);
   TEST_ASSERT_EQUAL_STRING(SESSION_REALM, ss.realm_options.name);
 }
 
@@ -1413,9 +1413,9 @@ static void test_connection_bind_rejects_a_realm_other_than_the_allocations(void
   authenticate_session();
   make_connection_bind(OTHER_REALM);
 
-  bool integrity = false;
+  int integrity = 0;
   TEST_ASSERT_EQUAL_INT(441, run_check_stun_auth(STUN_METHOD_CONNECTION_BIND, &integrity));
-  TEST_ASSERT_FALSE(integrity);
+  TEST_ASSERT_EQUAL_INT(0, integrity);
   TEST_ASSERT_EQUAL_STRING(SESSION_REALM, ss.realm_options.name);
   TEST_ASSERT_EQUAL_STRING("", last_realm_lookup);
 }
