@@ -177,6 +177,8 @@ turn_params_t turn_params = {
     false,                                /*relay_threads_configured*/
     UR_SERVER_SOCK_BUF_SIZE,
     UDP_TO_TCP_WRITE_LIMIT_DEFAULT,
+    2048, /* udp_pending_session_limit */
+    64,   /* udp_pending_session_per_source */
 
     ////////////// Auth server /////////////////////////////////////
     "",
@@ -1069,6 +1071,8 @@ static char Usage[] =
     " --max-port			<port>		Upper bound of the UDP port range for relay endpoints "
     "allocation.\n"
     "						Default value is 65535, according to RFC 5766.\n"
+    "--udp-pending-session-limit <n>  Process-wide temporary UDP session limit (default 2048).\n"
+    "--udp-pending-session-per-source <n>  Temporary UDP sessions per IPv4 address or IPv6 /64 (default 64).\n"
     "--udp-to-tcp-write-limit <bytes>  TCP/TLS client output queue limit (32768-16777216, default 131072).\n"
     "--sock-buf-size   <number>	Size of the socket buffer for UDP sockets (in bytes).\n"
     " -v, --verbose					'Moderate' verbose mode.\n"
@@ -1341,7 +1345,7 @@ static char Usage[] =
     "REST API.\n"
     "						The default value is ':'.\n"
     " --max-allocate-timeout=<seconds>		Max time, in seconds, allowed for full allocation establishment. "
-    "Default is 60.\n"
+    "Default is 60. Pending plain UDP sessions are capped at 15 seconds.\n"
     " --dtls-half-open-timeout=<seconds>	Max time, in seconds, for a DTLS handshake to finish before the "
     "session is reaped.\n"
     "						Default is 10. After the handshake completes, --max-allocate-timeout "
@@ -1594,6 +1598,8 @@ enum EXTRA_OPTS {
   MIN_PORT_OPT,
   MAX_PORT_OPT,
   SOCK_BUF_SIZE_OPT,
+  UDP_PENDING_LIMIT_OPT,
+  UDP_PENDING_SOURCE_OPT,
   UDP_TO_TCP_WRITE_LIMIT_OPT,
   STALE_NONCE_OPT,
   MAX_ALLOCATE_LIFETIME_OPT,
@@ -1728,6 +1734,8 @@ static const struct myoption long_options[] = {
     {"min-port", required_argument, NULL, MIN_PORT_OPT},
     {"max-port", required_argument, NULL, MAX_PORT_OPT},
     {"sock-buf-size", required_argument, NULL, SOCK_BUF_SIZE_OPT},
+    {"udp-pending-session-limit", required_argument, NULL, UDP_PENDING_LIMIT_OPT},
+    {"udp-pending-session-per-source", required_argument, NULL, UDP_PENDING_SOURCE_OPT},
     {"udp-to-tcp-write-limit", required_argument, NULL, UDP_TO_TCP_WRITE_LIMIT_OPT},
     {"lt-cred-mech", optional_argument, NULL, 'a'},
     {"no-auth", optional_argument, NULL, 'z'},
@@ -2336,6 +2344,22 @@ static void set_option(int c, char *value) {
   case MAX_PORT_OPT:
     turn_params.max_port = get_port_value(value);
     break;
+  case UDP_PENDING_LIMIT_OPT:
+  case UDP_PENDING_SOURCE_OPT: {
+    char *end = NULL;
+    errno = 0;
+    const unsigned long limit = value ? strtoul(value, &end, 10) : 0;
+    if (!value || !isdigit((unsigned char)value[0]) || errno || *end || !limit || limit > UINT32_MAX) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Invalid UDP pending session limit: expected a positive 32-bit integer\n");
+      exit(EXIT_FAILURE);
+    }
+    if (c == UDP_PENDING_LIMIT_OPT) {
+      turn_params.udp_pending_session_limit = (uint32_t)limit;
+    } else {
+      turn_params.udp_pending_session_per_source = (uint32_t)limit;
+    }
+    break;
+  }
   case UDP_TO_TCP_WRITE_LIMIT_OPT: {
     char *end = NULL;
     errno = 0;

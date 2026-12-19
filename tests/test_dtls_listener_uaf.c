@@ -120,6 +120,7 @@ int open_client_connection_session(turn_turnserver *server, struct socket_messag
   (void)server;
   session_opened = 1;
   if (sm && sm->s && (sm->s == guarded_socket) && guard_len) {
+    turn_udp_pending_release(&sm->s->udp_pending_slot);
     if (mprotect(sm->s, guard_len, PROT_NONE) != 0) {
       return -1;
     }
@@ -128,6 +129,8 @@ int open_client_connection_session(turn_turnserver *server, struct socket_messag
 }
 
 void setUp(void) {
+  turn_params.udp_pending_session_limit = 1;
+  turn_params.udp_pending_session_per_source = 1;
   session_opened = 0;
   unmap_guarded_socket();
 }
@@ -152,6 +155,15 @@ static void test_new_socket_not_used_after_session_open(void) {
   listener.children_ss = (ur_addr_map *)&children_placeholder;
   sm.m.sm.s = parent;
 
+  /* A full budget must stop the listener before child creation. Once the
+   * slot is returned, the very same endpoint should be accepted. */
+  uint32_t slot = turn_udp_pending_reserve(&sm.m.sm.nd.src_addr, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, slot);
+  TEST_ASSERT_EQUAL_INT(0, handle_udp_packet(&listener, &sm, eng, ts, UDP_PACKET_CLASS_OLD_STUN));
+  TEST_ASSERT_NULL(guarded_socket);
+  TEST_ASSERT_FALSE(session_opened);
+  turn_udp_pending_release(&slot);
+
   sa.sa_handler = on_fault;
   sigemptyset(&sa.sa_mask);
   TEST_ASSERT_EQUAL_INT(0, sigaction(SIGSEGV, &sa, &old_segv));
@@ -169,6 +181,7 @@ static void test_new_socket_not_used_after_session_open(void) {
   sigaction(SIGBUS, &old_bus, NULL);
 
   TEST_ASSERT_TRUE(session_opened);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
   TEST_ASSERT_EQUAL_INT_MESSAGE(0, jumped, "child socket was used after open_client_connection_session() returned");
   TEST_ASSERT_EQUAL_INT(0, rc);
 

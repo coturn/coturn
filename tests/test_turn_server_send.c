@@ -125,6 +125,40 @@ SOCKET_TYPE get_ioa_socket_type(const ioa_socket_handle s) { return ((const test
 
 int ioa_socket_tobeclosed(const ioa_socket_handle s) { return ((const test_socket *)s)->tobeclosed ? 1 : 0; }
 
+void set_ioa_socket_tobeclosed(ioa_socket_handle s) { ((test_socket *)s)->tobeclosed = true; }
+
+SOCKET_APP_TYPE get_ioa_socket_app_type(ioa_socket_handle s) {
+  UNUSED_ARG(s);
+  return CLIENT_SOCKET;
+}
+
+ioa_addr *get_remote_addr_from_ioa_socket(ioa_socket_handle s) {
+  UNUSED_ARG(s);
+  static ioa_addr src;
+  src.ss.sa_family = AF_INET;
+  return &src;
+}
+
+ioa_addr *get_local_addr_from_ioa_socket(ioa_socket_handle s) {
+  UNUSED_ARG(s);
+  static ioa_addr local;
+  local.ss.sa_family = AF_INET;
+  return &local;
+}
+
+void stun_report_binding(void *session, STUN_PROMETHEUS_METRIC_TYPE type) {
+  UNUSED_ARG(session);
+  UNUSED_ARG(type);
+}
+
+/* A fixture session lives on the stack. Observe the close without freeing it. */
+static unsigned deferred_closes;
+void close_ioa_socket_after_processing_if_necessary(ioa_socket_handle s) {
+  if (ioa_socket_tobeclosed(s)) {
+    ++deferred_closes;
+  }
+}
+
 /* What the server decided to relay, captured instead of sent. */
 static struct {
   int calls;
@@ -1470,12 +1504,12 @@ static void test_write_client_connection_counts_sent_bytes(void) {
 }
 
 /* ---------------------------------------------------------------- *
- * GHSA-4xqq-hcgg-4mcw: no-auth UDP session immediate reap           *
+ * Temporary UDP session lifetime                                    *
  * ---------------------------------------------------------------- */
 
 /* Fixture starts with a valid allocation for the Send/ChannelBind tests.
  * The reap predicate applies only when the first datagram left none. */
-static void prepare_unallocated_noauth_udp_session(void) {
+static void prepare_unallocated_udp_session(void) {
   set_allocation_valid(&(ss.alloc), false);
   ss.alloc.relay_sessions[ALLOC_INDEX(AF_INET)].s = NULL;
   ss.to_be_closed = false;
@@ -1489,51 +1523,159 @@ static void prepare_unallocated_noauth_udp_session(void) {
 /* A bare no-auth UDP request that never allocated must be marked for reap so
  * it does not linger until the 60s to-be-allocated watchdog (GHSA-4xqq). */
 static void test_noauth_udp_without_allocation_is_reaped(void) {
-  prepare_unallocated_noauth_udp_session();
-  TEST_ASSERT_TRUE(turn_should_reap_unallocated_noauth_udp(&server, &ss));
+  prepare_unallocated_udp_session();
+  TEST_ASSERT_TRUE(should_reap_unallocated_udp(&ss));
 }
 
-/* Long-term credentials keep the session: a challenge nonce may still live
- * there when --stateless-nonce is off. */
-static void test_long_term_udp_without_allocation_is_not_reaped(void) {
-  prepare_unallocated_noauth_udp_session();
+static void test_udp_pending_timeout_is_bounded(void) {
+  TEST_ASSERT_EQUAL_INT(15, udp_pending_timeout(60));
+  TEST_ASSERT_EQUAL_INT(15, udp_pending_timeout(0));
+  TEST_ASSERT_EQUAL_INT(15, udp_pending_timeout(-1));
+  TEST_ASSERT_EQUAL_INT(3, udp_pending_timeout(3));
+}
+
+static void test_long_term_udp_without_continuation_is_reaped(void) {
+  prepare_unallocated_udp_session();
   server.ct = TURN_CREDENTIALS_LONG_TERM;
-  TEST_ASSERT_FALSE(turn_should_reap_unallocated_noauth_udp(&server, &ss));
+  TEST_ASSERT_TRUE(should_reap_unallocated_udp(&ss));
+  finish_client_input(&ss);
+  TEST_ASSERT_TRUE(ss.to_be_closed);
+  TEST_ASSERT_TRUE(client_socket_v4.tobeclosed);
+}
+
+static void test_udp_ignored_binding_leaves_no_session(void) {
+  prepare_unallocated_udp_session();
+  server.ct = TURN_CREDENTIALS_LONG_TERM;
+  bool no_stun = true;
+  server.no_stun = &no_stun;
+  msg_begin(STUN_METHOD_BINDING, false);
+  msg_finish();
+  test_buffer request = test_nbh;
+  ioa_net_data input = {.nbh = &request};
+  client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
+  TEST_ASSERT_EQUAL_INT(0, sent_capture.calls);
+  TEST_ASSERT_TRUE(client_socket_v4.tobeclosed);
+}
+
+/* Exercise relay-side Binding processing with the alternate service disabled. */
+static void test_udp_binding_success_releases_temporary_state(void) {
+  prepare_unallocated_udp_session();
+  server.ct = TURN_CREDENTIALS_LONG_TERM;
+  bool disabled = false;
+  server.no_stun = server.secure_stun = server.stun_backward_compatibility = &disabled;
+  msg_begin(STUN_METHOD_BINDING, false);
+  TEST_ASSERT_TRUE(stun_attr_add_padding_str(test_nbh.buf, &msg_len, 4));
+  msg_finish();
+  test_buffer request = test_nbh;
+  ioa_net_data input = {.nbh = &request};
+  client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
+  TEST_ASSERT_EQUAL_INT(1, sent_capture.calls);
+  TEST_ASSERT_TRUE(stun_is_success_response_str(sent_capture.payload, sent_capture.len));
+  TEST_ASSERT_TRUE(client_socket_v4.tobeclosed);
+}
+
+static void check_udp_challenge(bool stateless) {
+  begin_origin_allocate();
+  ss.nonce[0] = 0;
+  const uint8_t key[32] = {1};
+  set_stateless_nonce(&server, &stateless, key, sizeof(key));
+  msg_finish();
+  test_buffer request = test_nbh;
+  ioa_net_data input = {.nbh = &request};
+  client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
+  TEST_ASSERT_EQUAL_INT(1, sent_capture.calls);
+  int error = 0;
+  TEST_ASSERT_TRUE(stun_is_error_response_str(sent_capture.payload, sent_capture.len, &error, NULL, 0));
+  TEST_ASSERT_EQUAL_INT(401, error);
+  TEST_ASSERT_EQUAL(!stateless, ss.udp_challenge_pending);
+  TEST_ASSERT_EQUAL(stateless, client_socket_v4.tobeclosed);
+}
+
+static void test_udp_stateful_challenge_survives(void) { check_udp_challenge(false); }
+
+static void test_udp_stateless_challenge_is_reaped_after_send(void) { check_udp_challenge(true); }
+
+static unsigned lookups;
+static uint8_t *postpone_user_lookup(turnserver_id id, turn_credential_type ct, int in_oauth, int *out_oauth,
+                                     uint8_t *username, uint8_t *realm, get_username_resume_cb resume,
+                                     ioa_net_data *input, uint64_t ctxkey, int *postpone_reply) {
+  UNUSED_ARG(id);
+  UNUSED_ARG(ct);
+  UNUSED_ARG(in_oauth);
+  UNUSED_ARG(out_oauth);
+  UNUSED_ARG(username);
+  UNUSED_ARG(realm);
+  UNUSED_ARG(input);
+  TEST_ASSERT_TRUE(resume == resume_processing_after_username_check);
+  TEST_ASSERT_EQUAL_UINT64(ss.id, ctxkey);
+  ++lookups;
+  *postpone_reply = 1;
+  return NULL;
+}
+
+static void test_udp_auth_lookup_retained_until_completion(void) {
+  begin_origin_allocate();
+  finish_origin_allocate();
+  ss.hmackey_set = 0;
+  server.sessions_map = ur_map_create();
+  put_session_into_map(&ss);
+  server.userkeycb = postpone_user_lookup;
+  bool stateless = true;
+  const uint8_t key[32] = {1};
+  set_stateless_nonce(&server, &stateless, key, sizeof(key));
+  lookups = deferred_closes = 0;
+  test_buffer request = test_nbh;
+  ioa_net_data input = {.nbh = &request};
+  client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
+  TEST_ASSERT_TRUE(ss.udp_auth_pending);
+  TEST_ASSERT_FALSE(ss.to_be_closed);
+  client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
+  TEST_ASSERT_EQUAL_UINT(1, lookups);
+  TEST_ASSERT_EQUAL_INT(0, sent_capture.calls);
+
+  password_t password = {0};
+  resume_processing_after_username_check(0, TURN_KEY_LOOKUP_NOT_FOUND, 0, 0, session_key, password, &server,
+                                         ss.id, &input, (uint8_t *)SESSION_REALM);
+  TEST_ASSERT_FALSE(ss.udp_auth_pending);
+  TEST_ASSERT_EQUAL_INT(1, sent_capture.calls);
+  TEST_ASSERT_EQUAL_UINT(1, deferred_closes);
+  TEST_ASSERT_NULL(input.nbh);
+  ur_map_free(&server.sessions_map);
 }
 
 /* A successful Allocate leaves a valid allocation; that session must stay. */
 static void test_noauth_udp_with_valid_allocation_is_not_reaped(void) {
-  prepare_unallocated_noauth_udp_session();
+  prepare_unallocated_udp_session();
   set_allocation_valid(&(ss.alloc), true);
   ss.alloc.relay_sessions[ALLOC_INDEX(AF_INET)].s = (ioa_socket_handle)&relay_socket_v4;
-  TEST_ASSERT_FALSE(turn_should_reap_unallocated_noauth_udp(&server, &ss));
+  TEST_ASSERT_FALSE(should_reap_unallocated_udp(&ss));
 }
 
 /* Mobility resume parks a new 5-tuple against the original allocation session. */
 static void test_mobility_resume_udp_without_allocation_is_not_reaped(void) {
-  prepare_unallocated_noauth_udp_session();
+  prepare_unallocated_udp_session();
   ss.mobile_resume_target = 42;
-  TEST_ASSERT_FALSE(turn_should_reap_unallocated_noauth_udp(&server, &ss));
+  TEST_ASSERT_FALSE(should_reap_unallocated_udp(&ss));
 }
 
 /* TCP relays are outside the UDP session-map flood this advisory covers. */
 static void test_noauth_tcp_without_allocation_is_not_reaped(void) {
-  prepare_unallocated_noauth_udp_session();
+  prepare_unallocated_udp_session();
   client_socket_v4.type = TCP_SOCKET;
-  TEST_ASSERT_FALSE(turn_should_reap_unallocated_noauth_udp(&server, &ss));
+  TEST_ASSERT_FALSE(should_reap_unallocated_udp(&ss));
 }
 
 /* Already scheduled for teardown: the existing initial-packet path owns it. */
 static void test_already_marked_session_is_not_reaped_again(void) {
-  prepare_unallocated_noauth_udp_session();
+  prepare_unallocated_udp_session();
   ss.to_be_closed = true;
-  TEST_ASSERT_FALSE(turn_should_reap_unallocated_noauth_udp(&server, &ss));
+  TEST_ASSERT_FALSE(should_reap_unallocated_udp(&ss));
 }
 
 static void test_socket_already_closing_is_not_reaped_again(void) {
-  prepare_unallocated_noauth_udp_session();
+  prepare_unallocated_udp_session();
   client_socket_v4.tobeclosed = true;
-  TEST_ASSERT_FALSE(turn_should_reap_unallocated_noauth_udp(&server, &ss));
+  TEST_ASSERT_FALSE(should_reap_unallocated_udp(&ss));
 }
 
 /* The admin snapshot must preserve both interval and total peer counters. */
@@ -1688,7 +1830,13 @@ int main(void) {
   RUN_TEST(test_write_client_connection_excludes_skipped_writes);
   RUN_TEST(test_write_client_connection_counts_sent_bytes);
   RUN_TEST(test_noauth_udp_without_allocation_is_reaped);
-  RUN_TEST(test_long_term_udp_without_allocation_is_not_reaped);
+  RUN_TEST(test_udp_pending_timeout_is_bounded);
+  RUN_TEST(test_long_term_udp_without_continuation_is_reaped);
+  RUN_TEST(test_udp_ignored_binding_leaves_no_session);
+  RUN_TEST(test_udp_binding_success_releases_temporary_state);
+  RUN_TEST(test_udp_stateful_challenge_survives);
+  RUN_TEST(test_udp_stateless_challenge_is_reaped_after_send);
+  RUN_TEST(test_udp_auth_lookup_retained_until_completion);
   RUN_TEST(test_noauth_udp_with_valid_allocation_is_not_reaped);
   RUN_TEST(test_mobility_resume_udp_without_allocation_is_not_reaped);
   RUN_TEST(test_noauth_tcp_without_allocation_is_not_reaped);

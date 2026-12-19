@@ -1081,8 +1081,19 @@ static int handle_udp_packet(dtls_listener_relay_server_type *server, struct mes
       if (turn_params.no_udp) {
         return -1;
       }
+      /* Existing endpoints and stateless replies consume no pending capacity. */
+      uint32_t slot = turn_udp_pending_reserve(&sm->m.sm.nd.src_addr, turn_params.udp_pending_session_limit,
+                                               turn_params.udp_pending_session_per_source);
+      if (!slot) {
+        return 0;
+      }
       chs = create_ioa_socket_from_fd(ioa_eng, s->fd, s, UDP_SOCKET, CLIENT_SOCKET, &(sm->m.sm.nd.src_addr),
                                       get_local_addr_from_ioa_socket(s));
+      if (!chs) {
+        turn_udp_pending_release(&slot);
+        return -1;
+      }
+      chs->udp_pending_slot = slot;
     }
 
     s = chs;

@@ -42,6 +42,9 @@ coturn_add_test(test_log_min_level)
 coturn_add_test(test_ratelimit ../src/server/ns_turn_ratelimit.c)
 target_include_directories(test_ratelimit PRIVATE ../src/server ../src)
 
+coturn_add_test(test_udp_pending ../src/apps/relay/turn_udp_pending.c)
+target_include_directories(test_udp_pending PRIVATE ../src)
+
 # DTLS half-open global + per-source caps. The accounting module is
 # self-contained, so compile it into the test binary.
 coturn_add_test(test_dtls_half_open ../src/apps/relay/turn_dtls_half_open.c)
@@ -108,7 +111,8 @@ set_tests_properties(test_alt_server_list PROPERTIES TIMEOUT 60)
 # so it can call the new-socket path, and stubs the rest of the relay. OpenSSL
 # and libevent satisfy the symbols the listener references directly.
 if(OPENSSL_FOUND AND LIBEVENT_FOUND)
-    coturn_add_test(test_dtls_listener_uaf test_dtls_listener_uaf_stubs.c)
+    coturn_add_test(test_dtls_listener_uaf test_dtls_listener_uaf_stubs.c
+        ../src/apps/relay/turn_udp_pending.c)
     target_include_directories(test_dtls_listener_uaf PRIVATE
         ../src/server
         ../src/apps/common
@@ -135,6 +139,7 @@ endif()
 # sibling server sources it needs are listed explicitly rather than linked from
 # libturn_server, which would define ns_turn_server.c twice.
 coturn_add_test(test_turn_server_send
+    ../src/apps/relay/turn_udp_pending.c
     test_turn_server_stubs.c
     ../src/server/ns_turn_allocation.c
     ../src/server/ns_turn_maps.c
@@ -181,7 +186,8 @@ if(OPENSSL_FOUND AND LIBEVENT_FOUND)
         test_detach_socket_ttl.c
         test_detach_socket_ttl_stubs.c
         ../src/apps/relay/ns_ioalib_engine_impl.c
-        ../src/apps/relay/turn_dtls_half_open.c)
+        ../src/apps/relay/turn_dtls_half_open.c
+        ../src/apps/relay/turn_udp_pending.c)
     target_include_directories(test_detach_socket_ttl PRIVATE
         ../src/apps/relay
         ../src/server
@@ -208,7 +214,8 @@ endif()
 if(OPENSSL_FOUND AND LIBEVENT_FOUND)
     coturn_add_test(test_session_traffic
         test_session_traffic_stubs.c
-        ../src/apps/relay/turn_dtls_half_open.c)
+        ../src/apps/relay/turn_dtls_half_open.c
+        ../src/apps/relay/turn_udp_pending.c)
     target_include_directories(test_session_traffic PRIVATE
         ../src/server ../src/apps/common ../src ../src/client
         ${OPENSSL_INCLUDE_DIR} ${LIBEVENT_INCLUDE_DIRS})

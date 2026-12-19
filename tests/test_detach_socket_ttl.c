@@ -189,8 +189,32 @@ static void test_shared_relay_survives_peer_send_error_and_close_check(void) {
   free(e);
 }
 
+static void test_detach_moves_pending_udp_slot(void) {
+  ioa_engine_handle e = make_engine();
+  ioa_addr local = {0};
+  ioa_addr remote = {0};
+  local.s4.sin_family = AF_INET;
+  remote.s4.sin_family = AF_INET;
+  remote.s4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  evutil_socket_t fd = socket(AF_INET, SOCK_DGRAM, 0);
+  TEST_ASSERT_TRUE(fd >= 0);
+  ioa_socket_handle child = create_ioa_socket_from_fd(e, fd, NULL, UDP_SOCKET, CLIENT_SOCKET, &remote, &local);
+  TEST_ASSERT_NOT_NULL(child);
+  child->udp_pending_slot = turn_udp_pending_reserve(&remote, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, child->udp_pending_slot);
+  ioa_socket_handle detached = detach_ioa_socket(child);
+  TEST_ASSERT_NOT_NULL(detached);
+  TEST_ASSERT_EQUAL_UINT32(0, child->udp_pending_slot);
+  close_ioa_socket(child);
+  TEST_ASSERT_EQUAL_UINT32(1, turn_udp_pending_count());
+  close_ioa_socket(detached);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  free(e);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_detach_moves_pending_udp_slot);
   RUN_TEST(test_detach_new_fd_rejects_stale_child_ttl_tos_cache);
   RUN_TEST(test_detach_same_fd_preserves_ttl_tos_cache);
   RUN_TEST(test_shared_relay_survives_peer_send_error_and_close_check);
