@@ -193,6 +193,17 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
     )
 
+# The admin test includes turn_admin_server.c to exercise its static dispatcher
+# with fake I/O. Link the remaining relay code with the same optional drivers.
+if(BUILD_TESTING)
+    set(admin_test_sources ${SOURCE_FILES})
+    list(REMOVE_ITEM admin_test_sources turn_admin_server.c)
+    add_executable(test_admin_realm ${CMAKE_SOURCE_DIR}/tests/test_admin_realm.c ${admin_test_sources})
+    target_compile_definitions(test_admin_realm PRIVATE ${turnserver_DEFINED} main=turnserver_main)
+    target_include_directories(test_admin_realm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${turnserver_include_dirs})
+    target_link_libraries(test_admin_realm PRIVATE turn_server ${turnserver_LIBS})
+endif()
+
 INSTALL(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
         COMPONENT Runtime

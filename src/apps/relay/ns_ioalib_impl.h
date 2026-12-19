@@ -108,6 +108,7 @@ struct cb_socket_message {
 
 struct cancelled_session_message {
   turnsession_id id;
+  admin_authorization_t auth;
 };
 
 struct relay_server {
@@ -376,7 +377,7 @@ int set_raw_socket_tos_options(evutil_socket_t fd, int family);
 int set_socket_options_fd(evutil_socket_t fd, SOCKET_TYPE st, int family);
 int set_socket_options(ioa_socket_handle s);
 
-int send_session_cancellation_to_relay(turnsession_id sid);
+int send_session_cancellation_to_relay(turnsession_id sid, const admin_authorization_t *auth);
 
 int send_data_from_ioa_socket_tcp(ioa_socket_handle s, const void *data, size_t sz);
 int send_str_from_ioa_socket_tcp(ioa_socket_handle s, const void *data);

@@ -326,7 +326,14 @@ int report_turn_session_info(turn_turnserver *server, ts_ur_super_session *ss, i
 
 turn_time_t get_turn_server_time(turn_turnserver *server);
 
-void turn_cancel_session(turn_turnserver *server, turnsession_id sid);
+typedef enum { ADMIN_SCOPE_INVALID = 0, ADMIN_SCOPE_GLOBAL, ADMIN_SCOPE_REALM } admin_scope_t;
+
+typedef struct {
+  admin_scope_t scope;
+  char realm[STUN_MAX_REALM_SIZE + 1];
+} admin_authorization_t;
+
+void turn_cancel_session(turn_turnserver *server, turnsession_id sid, const admin_authorization_t *auth);
 
 /* Non-static relay input handler — called by multiplex-peer dispatch */
 void turn_peer_input_handler(ioa_socket_handle s, int event_type, ioa_net_data *data, void *arg, int can_resume);
