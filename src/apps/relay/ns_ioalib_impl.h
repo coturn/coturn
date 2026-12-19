@@ -101,7 +101,7 @@ struct cb_socket_message {
   tcp_connection_id connection_id;
   stun_tid tid;
   ioa_socket_handle s;
-  bool message_integrity;
+  int message_integrity;
   ioa_net_data nd;
   int can_resume;
 };

@@ -120,11 +120,11 @@ struct _ts_ur_super_session {
   uint8_t username[STUN_MAX_USERNAME_SIZE + 1];
   allocation_quota_t quota;
   hmackey_t hmackey;
-  bool hmackey_set;
+  int hmackey_set;
   /* Why the last user-key lookup failed; consumed when the 401 rejection is reported. */
   turn_key_lookup_result key_lookup_result;
   password_t pwd;
-  bool oauth;
+  int oauth;
   uint64_t oauth_expiration_time;
   /* Identifies the request being resumed after an asynchronous OAuth lookup. */
   stun_tid oauth_lookup_tid;
@@ -133,7 +133,7 @@ struct _ts_ur_super_session {
   bool oauth_lookup_success;
   /* Realm */
   realm_options_t realm_options;
-  bool origin_set;
+  int origin_set;
   char origin[STUN_MAX_ORIGIN_SIZE + 1];
   /* Stats */
   uint32_t received_packets;

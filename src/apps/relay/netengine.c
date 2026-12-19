@@ -163,7 +163,7 @@ static void barrier_wait_func(const char *func, int line) {
 
 /////////////// Bandwidth //////////////////
 
-static band_limit_t allocate_bps(band_limit_t bps, bool positive) {
+static band_limit_t allocate_bps(band_limit_t bps, int positive) {
   band_limit_t ret = 0;
   if (bps > 0) {
     if (positive) {
@@ -535,9 +535,9 @@ void send_auth_message_to_auth_server(struct auth_message *am) {
   if (can_auth_message_inline(am)) {
     if (get_user_key(am->in_oauth, &(am->out_oauth), &(am->oauth_expiration_time), am->username, am->realm, am->key,
                      am->in_buffer.nbh, &(am->key_lookup)) < 0) {
-      am->success = false;
+      am->success = 0;
     } else {
-      am->success = true;
+      am->success = 1;
     }
     send_auth_message_to_relay(am);
     return;
@@ -569,9 +569,9 @@ static void auth_server_receive_message(struct bufferevent *bev, void *ptr) {
 
     if (get_user_key(am->in_oauth, &(am->out_oauth), &(am->oauth_expiration_time), am->username, am->realm, am->key,
                      am->in_buffer.nbh, &(am->key_lookup)) < 0) {
-      am->success = false;
+      am->success = 0;
     } else {
-      am->success = true;
+      am->success = 1;
     }
 
     send_auth_message_to_relay(am);
@@ -622,7 +622,7 @@ label_end:
 }
 
 static int send_socket_to_relay(turnserver_id id, uint64_t cid, stun_tid *tid, ioa_socket_handle s,
-                                bool message_integrity, MESSAGE_TO_RELAY_TYPE rmt, ioa_net_data *nd, int can_resume) {
+                                int message_integrity, MESSAGE_TO_RELAY_TYPE rmt, ioa_net_data *nd, int can_resume) {
   int ret = -1;
 
   struct message_to_relay sm;
