@@ -119,7 +119,7 @@ char *decryptPassword(char *in, const unsigned char *mykey) {
   return out;
 }
 
-static Myconninfo *MyconninfoParse(char *userdb, char **errmsg) {
+static Myconninfo *MyconninfoParse(const char *userdb) {
   Myconninfo *co = (Myconninfo *)turn_calloc(1, sizeof(Myconninfo));
   if (userdb) {
     char *s0 = turn_strdup(userdb);
@@ -140,9 +140,6 @@ static Myconninfo *MyconninfoParse(char *userdb, char **errmsg) {
       if (!seq) {
         MyconninfoFree(co);
         co = NULL;
-        if (errmsg) {
-          *errmsg = turn_strdup(s);
-        }
         break;
       }
 
@@ -212,9 +209,6 @@ static Myconninfo *MyconninfoParse(char *userdb, char **errmsg) {
       } else {
         MyconninfoFree(co);
         co = NULL;
-        if (errmsg) {
-          *errmsg = turn_strdup(s);
-        }
         break;
       }
 
@@ -257,25 +251,11 @@ static MYSQL *get_mydb_connection(void) {
   }
 
   if (!mydbconnection) {
-    char *errmsg = NULL;
-    Myconninfo *co = MyconninfoParse(pud->userdb, &errmsg);
+    Myconninfo *co = MyconninfoParse(pud->userdb);
     if (!co) {
-      if (errmsg) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR,
-                      "Cannot open MySQL DB connection <%s>, connection string format error: %s\n",
-                      pud->userdb_sanitized, errmsg);
-        free(errmsg);
-      } else {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open MySQL DB connection <%s>, connection string format error\n",
-                      pud->userdb_sanitized);
-      }
-    } else if (errmsg) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open MySQL DB connection <%s>, connection string format error: %s\n",
-                    pud->userdb_sanitized, errmsg);
-      free(errmsg);
-      MyconninfoFree(co);
-    } else if (!(co->dbname)) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "MySQL Database name is not provided: <%s>\n", pud->userdb_sanitized);
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Invalid MySQL DB configuration\n");
+    } else if (!co->dbname) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "MySQL database name is required\n");
       MyconninfoFree(co);
     } else {
       mydbconnection = mysql_init(NULL);
@@ -302,16 +282,16 @@ static MYSQL *get_mydb_connection(void) {
         MYSQL *conn = mysql_real_connect(mydbconnection, co->host, co->user, co->password, co->dbname, co->port, NULL,
                                          CLIENT_IGNORE_SIGPIPE);
         if (!conn) {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open MySQL DB connection: <%s>, runtime error: %s\n",
-                        pud->userdb_sanitized, mysql_error(mydbconnection));
+          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open MySQL DB connection (error %u)\n",
+                        mysql_errno(mydbconnection));
           mysql_close(mydbconnection);
           mydbconnection = NULL;
         } else if (mysql_select_db(mydbconnection, co->dbname)) {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot connect to MySQL DB: %s\n", co->dbname);
+          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot select MySQL DB (error %u)\n", mysql_errno(mydbconnection));
           mysql_close(mydbconnection);
           mydbconnection = NULL;
         } else if (!donot_print_connection_success) {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "MySQL DB connection success: %s\n", pud->userdb_sanitized);
+          TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "MySQL DB connection success\n");
           if (turn_params.secret_key_file[0]) {
             TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Encryption with AES is activated.\n");
             TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Connection is secure.\n");

@@ -122,6 +122,10 @@ int mysql_select_db(MYSQL *mysql, const char *db) {
   (void)db;
   return 0;
 }
+unsigned int mysql_errno(MYSQL *mysql) {
+  (void)mysql;
+  return 0;
+}
 const char *mysql_error(MYSQL *mysql) {
   (void)mysql;
   return "";

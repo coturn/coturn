@@ -72,7 +72,7 @@ static int redis_le_init_ssl(struct redisLibeventEvents *e, redisAsyncContext *a
   }
 #if defined(TURN_HAVE_HIREDIS_SSL)
   if (redisInitiateSSLWithContext(&ac->c, (redisSSLContext *)e->ssl_ctx) != REDIS_OK) {
-    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Redis TLS init failed: %s\n", __FUNCTION__, ac->c.errstr);
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Redis TLS init failed (error %d)\n", __FUNCTION__, ac->c.err);
     return -1;
   }
   return 0;
@@ -259,7 +259,7 @@ redis_context_handle redisLibeventAttach(struct event_base *base, char *ip0, int
     fprintf(stderr, "Error: redisAsyncConnect returned NULL\n");
     return NULL;
   } else if (ac->err) {
-    fprintf(stderr, "Error: %s:%s\n", ac->errstr, ac->c.errstr);
+    fprintf(stderr, "Redis async connection failed (error %d)\n", ac->err);
     redisAsyncFree(ac);
     return NULL;
   }

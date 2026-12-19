@@ -214,13 +214,7 @@ static sqlite3 *get_sqlite_connection(void) {
   (void)pthread_once(&sqlite_init_once, sqlite_init_multithreaded);
   const int rc = sqlite3_open(pud->userdb, &sqliteconnection);
   if ((sqliteconnection == NULL) || (rc != SQLITE_OK)) {
-    const char *errmsg = sqlite3_errmsg(sqliteconnection);
-    TURN_LOG_FUNC(
-        TURN_LOG_LEVEL_ERROR,
-        "Cannot open SQLite DB connection: <%s>, runtime error:\n  %s\n  (If your intention is to use an SQLite "
-        "database for the TURN server, then\n  check and fix, if necessary, the effective permissions of the TURN "
-        "server\n  process and of the DB directory and then re-start the TURN server)\n",
-        pud->userdb_sanitized, errmsg);
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open SQLite DB (error %d). Check directory permissions.\n", rc);
     if (sqliteconnection != NULL) {
       sqlite3_close(sqliteconnection);
       sqliteconnection = NULL;
@@ -229,7 +223,7 @@ static sqlite3 *get_sqlite_connection(void) {
   } else {
     init_sqlite_database(sqliteconnection);
     if (!donot_print_connection_success) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "SQLite DB connection success: %s\n", pud->userdb_sanitized);
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "SQLite DB connection success\n");
       donot_print_connection_success = 1;
     }
   }

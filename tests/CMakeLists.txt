@@ -267,6 +267,7 @@ if(LIBPQ_INCLUDE_DIR)
         _FILE_OFFSET_BITS=64)
     target_link_libraries(test_pgsql_dbd PRIVATE turnclient unity)
     add_test(NAME test_pgsql_dbd COMMAND test_pgsql_dbd)
+    set_tests_properties(test_pgsql_dbd PROPERTIES FAIL_REGULAR_EXPRESSION "DBMARK|TAILMARK")
     list(APPEND COTURN_TEST_TARGETS test_pgsql_dbd)
 else()
     message(STATUS "libpq headers not found; skipping test_pgsql_dbd")
@@ -306,6 +307,7 @@ if(MYSQL_INCLUDE_DIR)
         target_link_libraries(test_mysql_dbd PRIVATE OpenSSL::Crypto)
     endif()
     add_test(NAME test_mysql_dbd COMMAND test_mysql_dbd)
+    set_tests_properties(test_mysql_dbd PROPERTIES FAIL_REGULAR_EXPRESSION "DBMARK|TAILMARK")
     list(APPEND COTURN_TEST_TARGETS test_mysql_dbd)
 else()
     message(STATUS "MySQL headers not found; skipping test_mysql_dbd")
@@ -368,6 +370,16 @@ find_package(Threads REQUIRED)
 target_link_libraries(test_prometheus PRIVATE unity Threads::Threads)
 add_test(NAME test_prometheus COMMAND test_prometheus)
 list(APPEND COTURN_TEST_TARGETS test_prometheus)
+
+if(TARGET turnadmin AND NOT CMAKE_CROSSCOMPILING)
+    get_target_property(db_definitions turnserver COMPILE_DEFINITIONS)
+    add_test(NAME test_db_diagnostics COMMAND ${CMAKE_COMMAND}
+        "-Dserver=$<TARGET_FILE:turnserver>"
+        "-Dadmin=$<TARGET_FILE_DIR:turnserver>/turnadmin${CMAKE_EXECUTABLE_SUFFIX}"
+        "-Ddisabled=${db_definitions}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test_db_diagnostics.cmake")
+    list(APPEND COTURN_TEST_TARGETS turnadmin)
+endif()
 
 add_custom_target(check
     COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure

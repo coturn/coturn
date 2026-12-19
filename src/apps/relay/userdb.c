@@ -1291,6 +1291,29 @@ void update_white_and_black_lists(void) {
 
 /////////////// add ACL record ///////////////////
 
+static void append_ip_range(ip_range_list_t *list, const char *range, const char *realm, ioa_addr *min, ioa_addr *max) {
+  ++(list->ranges_number);
+  list->rs = (ip_range_t *)turn_realloc(list->rs, sizeof(ip_range_t) * list->ranges_number);
+  STRCPY(list->rs[list->ranges_number - 1].str, range);
+  if (realm) {
+    STRCPY(list->rs[list->ranges_number - 1].realm, realm);
+  } else {
+    list->rs[list->ranges_number - 1].realm[0] = 0;
+  }
+  ioa_addr_range_set(&list->rs[list->ranges_number - 1].enc, min, max);
+}
+
+/* A candidate extracted from a malformed connection string may contain credentials.
+ * Resolve a single hostname (including hyphens) without logging or displaying it. */
+int add_db_host_to_deny_list(const char *host, ip_range_list_t *list) {
+  ioa_addr addr = {0};
+  if (make_ioa_addr_quiet((const uint8_t *)host, 0, &addr) < 0) {
+    return -1;
+  }
+  append_ip_range(list, "database backend", NULL, &addr, &addr);
+  return 0;
+}
+
 int add_ip_list_range(const char *range0, const char *realm, ip_range_list_t *list) {
   char *range = turn_strdup(range0);
 
@@ -1323,17 +1346,8 @@ int add_ip_list_range(const char *range0, const char *realm, ip_range_list_t *li
     *separator = '-';
   }
 
-  ++(list->ranges_number);
-  list->rs = (ip_range_t *)turn_realloc(list->rs, sizeof(ip_range_t) * list->ranges_number);
-  STRCPY(list->rs[list->ranges_number - 1].str, range);
-  if (realm) {
-    STRCPY(list->rs[list->ranges_number - 1].realm, realm);
-  } else {
-    list->rs[list->ranges_number - 1].realm[0] = 0;
-  }
+  append_ip_range(list, range, realm, &min, &max);
   free(range);
-  ioa_addr_range_set(&(list->rs[list->ranges_number - 1].enc), &min, &max);
-
   return 0;
 }
 

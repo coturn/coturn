@@ -152,7 +152,7 @@ turn_params_t turn_params = {
 
     "", /*listener_ifname*/
 
-    {"", ""},                                                                 /*redis_statsdb*/
+    {""},                                                                     /*redis_statsdb*/
     false,                                                                    /*use_redis_statsdb*/
     {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL, NULL, NULL}, /*listener*/
     {NULL, 0},                                                                /*ip_whitelist*/
@@ -226,7 +226,7 @@ turn_params_t turn_params = {
     "",    /* prometheus key file (defaults to --pkey) */
 
     ///////////// Users DB //////////////
-    {(TURN_USERDB_TYPE)0, {"\0", "\0"}, {0, NULL, {NULL, 0}}},
+    {(TURN_USERDB_TYPE)0, {""}, {0, NULL, {NULL, 0}}},
 
     ///////////// CPUs //////////////////
     DEFAULT_CPUS_NUMBER,
@@ -2841,17 +2841,6 @@ static void set_option(int c, char *value) {
     fprintf(stderr, "\n%s\n", Usage);
     exit(-1);
   }
-
-  if (turn_params.default_users_db.persistent_users_db.userdb[0]) {
-    char *userdb_sanitized = sanitize_userdb_string(turn_params.default_users_db.persistent_users_db.userdb);
-    STRCPY(turn_params.default_users_db.persistent_users_db.userdb_sanitized, userdb_sanitized);
-    free(userdb_sanitized);
-  }
-  if (turn_params.redis_statsdb.connection_string[0]) {
-    char *connection_string = sanitize_userdb_string(turn_params.redis_statsdb.connection_string);
-    STRCPY(turn_params.redis_statsdb.connection_string_sanitized, connection_string);
-    free(connection_string);
-  }
 }
 
 static int parse_arg_string(char *sarg, int *c, char **value) {
@@ -2937,12 +2926,14 @@ static void read_config_file(int argc, char **argv, int pass) {
 
       char sbuf[1025];
       char sarg[1035];
+      size_t line_number = 0;
 
       for (;;) {
         char *s = fgets(sbuf, sizeof(sbuf) - 1, f);
         if (!s) {
           break;
         }
+        ++line_number;
         s = skip_blanks(s);
         if (s[0] == '#') {
           continue;
@@ -2961,7 +2952,7 @@ static void read_config_file(int argc, char **argv, int pass) {
           char *value = NULL;
           STRCPY(sarg, s);
           if (parse_arg_string(sarg, &c, &value) < 0) {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "Bad configuration format: %s\n", sarg);
+            TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "Bad configuration format on line %zu\n", line_number);
           } else if ((pass == 0) && (c == 'l')) {
             set_logfile(value);
           } else if ((pass == 0) && (c == NO_STDOUT_LOG_OPT)) {
@@ -2983,8 +2974,8 @@ static void read_config_file(int argc, char **argv, int pass) {
           } else if ((pass == 2) && (c == 'u')) {
             set_option(c, value);
           }
-          if (s[slen - 1] == 59) {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "Check config! The following line ends with semicolon: \"%s\" \n", s);
+          if (s[slen - 1] == ';') {
+            TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "Configuration line %zu ends with a semicolon\n", line_number);
           }
         }
       }
@@ -3480,15 +3471,13 @@ static void deny_one_db_connstr(const char *label, const char *connstr) {
     return;
   }
   for (size_t i = 0; i < n; ++i) {
-    if (add_ip_list_range(hosts[i], NULL, &turn_params.ip_blacklist) == 0) {
+    if (add_db_host_to_deny_list(hosts[i], &turn_params.ip_blacklist) == 0) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO,
-                    "Security: relay connections to the %s backend host %s are denied (auto denied-peer-ip)\n", label,
-                    hosts[i]);
+                    "Security: relay connections to the %s backend are denied (auto denied-peer-ip)\n", label);
     } else {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING,
-                    "Security: could not resolve %s backend host %s to auto-deny it; add an explicit "
-                    "denied-peer-ip for it.\n",
-                    label, hosts[i]);
+                    "Security: could not resolve a %s backend host to auto-deny it; add an explicit denied-peer-ip.\n",
+                    label);
     }
   }
 }
@@ -3737,7 +3726,7 @@ int main(int argc, char **argv) {
   argv += optind;
 
   if (argc > 0) {
-    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: Unknown argument: %s\n", argv[argc - 1]);
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: Unexpected positional argument\n");
   }
 
   if (use_lt_credentials && anon_credentials) {
