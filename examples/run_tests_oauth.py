@@ -60,6 +60,10 @@ def response(sock, method, attributes, key=None):
     while offset + 4 <= end:
         kind, length = struct.unpack_from("!HH", data, offset)
         found[kind] = data[offset + 4:offset + 4 + length]
+        if kind == MESSAGE_INTEGRITY and key is not None:
+            header = data[:2] + struct.pack("!H", offset + 24 - 20) + data[4:20]
+            if not hmac.compare_digest(found[kind], hmac.new(key, header + data[20:offset], hashlib.sha1).digest()):
+                raise AssertionError("invalid response MESSAGE-INTEGRITY")
         offset += 4 + ((length + 3) & ~3)
     error = found.get(0x0009)
     if error is not None:
@@ -109,7 +113,45 @@ def expect(code, actual, description):
         raise AssertionError(f"{description}: expected {code}, got {actual}")
 
 
-def test_user_quota(bindir, repo):
+def check_realm_binding(bindir, address, sockets, first, realm, nonce, access_token, ticket):
+    other_token = token(bindir / "turnutils_oauth", AS_RS_KEY2, 300, kid=KID2, mac_key=MAC_KEY2)
+
+    def reject_refresh(sock, extra, description):
+        code, attrs = authenticated(sock, 0x0004, realm, nonce, other_token, extra, kid=KID2, mac_key=MAC_KEY2)
+        expect(441, code, description)
+        if MESSAGE_INTEGRITY not in attrs:
+            raise AssertionError(f"unsigned response to {description}")
+
+    # Realm binding applies even when the other realm is empty.
+    reject_refresh(first, [], "wrong-realm Refresh")
+    reject_refresh(first, [(LIFETIME, struct.pack("!I", 0))], "wrong-realm deletion")
+    # A different Allocate transaction is rejected before authentication.
+    code, _ = authenticated(first, 0x0003, realm, nonce, other_token, [(0x0019, UDP_RELAY)],
+                            kid=KID2, mac_key=MAC_KEY2)
+    expect(437, code, "second Allocate on the original socket")
+    resume_attrs = [(MOBILITY_TICKET, ticket)]
+    resume, _, _ = challenge(address, method=0x0004, extra=resume_attrs)
+    sockets.append(resume)
+    reject_refresh(resume, resume_attrs, "wrong-realm mobility resume")
+
+    # CreatePermission uses the original cached key without a new token lookup.
+    peer = (0x0012, struct.pack("!HHI", 1, 5000 ^ (COOKIE >> 16), 0xc0000201 ^ COOKIE))
+    expect(0, authenticated(first, 0x0008, realm, nonce, None, [peer])[0], "original key after refusal")
+    second, realm2, nonce2 = challenge(address)
+    sockets.append(second)
+    code, _ = authenticated(second, 0x0003, realm2, nonce2, other_token, [(0x0019, UDP_RELAY)],
+                            kid=KID2, mac_key=MAC_KEY2)
+    expect(0, code, "independent allocation in the other realm")
+    third, realm3, nonce3 = challenge(address)
+    sockets.append(third)
+    code, _ = authenticated(third, 0x0003, realm3, nonce3, access_token, [(0x0019, UDP_RELAY)])
+    expect(486, code, "original realm still charged")
+    code, _ = authenticated(first, 0x0004, realm, nonce, access_token, [(LIFETIME, struct.pack("!I", 0))])
+    expect(0, code, "original owner can still delete its allocation")
+    print("OAuth allocation realm binding checks passed")
+
+
+def test_user_quota(bindir, repo, cross_realm=False):
     """OAuth allocations must be counted against --user-quota by key id."""
     with tempfile.TemporaryDirectory(prefix="coturn-oauth-quota-") as tmp:
         tmp = Path(tmp)
@@ -119,16 +161,18 @@ def test_user_quota(bindir, repo):
             conn.execute("INSERT INTO oauth_key VALUES (?, ?, 1, 4000000000, 'A256GCM', ?)",
                          (KID.decode(), base64.b64encode(AS_RS_KEY).decode(), SERVER_NAME))
             conn.execute("INSERT INTO oauth_key VALUES (?, ?, 1, 4000000000, 'A256GCM', ?)",
-                         (KID2.decode(), base64.b64encode(AS_RS_KEY2).decode(), SERVER_NAME))
+                         (KID2.decode(), base64.b64encode(AS_RS_KEY2).decode(), "other.example" if cross_realm else SERVER_NAME))
 
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         command = [str(bindir / "turnserver"), "--oauth", "--lt-cred-mech",
                    f"--server-name={SERVER_NAME}", f"--realm={SERVER_NAME}", f"--db={db}",
-                   "--user-quota=1", "--total-quota=0",
+                   "--user-quota=1", f"--total-quota={int(cross_realm)}",
                    "--listening-ip=127.0.0.1", "--relay-ip=127.0.0.1", f"--listening-port={port}",
                    "--no-tls", "--cli=false", "--stateless-nonce=false", "--log-file=stdout", "-f", "-v"]
+        if cross_realm:
+            command.append("--mobility")
         with (tmp / "turnserver.log").open("w+") as log:
             server = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             sockets = []
@@ -136,9 +180,24 @@ def test_user_quota(bindir, repo):
                 access_token = token(bindir / "turnutils_oauth", AS_RS_KEY, 300)
                 first, realm, nonce = challenge(("127.0.0.1", port))
                 sockets.append(first)
-                code, _ = authenticated(first, 0x0003, realm, nonce, access_token,
-                                        [(0x0019, b"\x11\0\0\0")])
+                extra = [(0x0019, UDP_RELAY)]
+                if cross_realm:
+                    # This IPv4-only server must keep a charge on partial dual-stack success.
+                    extra.extend([(0x8000, bytes([2, 0, 0, 0])), (MOBILITY_TICKET, b"")])
+                else:
+                    missing = (0x0022, struct.pack("!Q", 1))
+                    code, _ = authenticated(first, 0x0003, realm, nonce, access_token, extra + [missing])
+                    expect(508, code, "unknown reservation token")
+                code, attrs = authenticated(first, 0x0003, realm, nonce, access_token, extra)
                 expect(0, code, "first OAuth Allocate")
+                if not cross_realm and attrs[0x0016][4:] != struct.pack("!I", 0x7f000001 ^ COOKIE):
+                    raise AssertionError("wrong XOR-RELAYED-ADDRESS on retry")
+                if cross_realm:
+                    if 0x8001 not in attrs:
+                        raise AssertionError("expected ADDRESS-ERROR-CODE for unavailable IPv6 relay")
+                    check_realm_binding(bindir, ("127.0.0.1", port), sockets, first, realm, nonce,
+                                        access_token, attrs[MOBILITY_TICKET])
+                    return
 
                 second, second_realm, second_nonce = challenge(("127.0.0.1", port))
                 sockets.append(second)
@@ -280,6 +339,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     if args.quota_only:
         test_user_quota(args.bindir, repo)
+        test_user_quota(args.bindir, repo, cross_realm=True)
         test_mobility_quota_rotation(args.bindir, repo)
         return
     with tempfile.TemporaryDirectory(prefix="coturn-oauth-") as tmp:
@@ -386,6 +446,7 @@ def main():
                     server.wait()
 
     test_user_quota(args.bindir, repo)
+    test_user_quota(args.bindir, repo, cross_realm=True)
     test_mobility_quota_rotation(args.bindir, repo)
 
 

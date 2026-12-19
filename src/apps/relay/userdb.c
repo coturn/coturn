@@ -159,8 +159,9 @@ realm_params_t *get_realm(char *name) {
       unlock_realms();
       return (realm_params_t *)value;
     } else {
-      realm_params_t *ret = (realm_params_t *)turn_malloc(sizeof(realm_params_t));
-      memcpy(ret, default_realm_params_ptr, sizeof(realm_params_t));
+      /* Inherit limits, never live allocation counts or the default-realm flag. */
+      realm_params_t *ret = (realm_params_t *)turn_calloc(1, sizeof(*ret));
+      ret->options = default_realm_params_ptr->options;
       STRCPY(ret->options.name, name);
       value = (ur_string_map_value_type)ret;
       ur_string_map_put(realms, key, value);

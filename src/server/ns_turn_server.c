@@ -144,12 +144,16 @@ static void maybe_add_software_attribute(turn_turnserver *server, ioa_network_bu
 }
 
 /* An OAuth session is keyed by its token's 160-bit mac_key; get_user_key() rejects any other length. */
-static size_t turn_session_hmackey_size(const turn_turnserver *server, const ts_ur_super_session *ss) {
-  if (ss->oauth) {
+static size_t turn_auth_hmackey_size(const turn_turnserver *server, int oauth) {
+  if (oauth) {
     return turn_oauth_hmackey_size(SHA1SIZEBYTES, SHATYPE_DEFAULT,
                                    server->oauth_legacy_mac_key && *(server->oauth_legacy_mac_key));
   }
   return get_hmackey_size(SHATYPE_DEFAULT);
+}
+
+static size_t turn_session_hmackey_size(const turn_turnserver *server, const ts_ur_super_session *ss) {
+  return turn_auth_hmackey_size(server, ss->oauth);
 }
 
 int TURN_MAX_ALLOCATE_TIMEOUT = 60;
@@ -247,64 +251,32 @@ turn_time_t get_turn_server_time(turn_turnserver *server) {
 
 /////////////////// quota //////////////////////
 
-/* Take one allocation-quota unit for username in realm. */
-static int turn_charge_quota(ts_ur_super_session *ss, uint8_t *username, const uint8_t *realm) {
-  if (!ss || !ss->server || !((turn_turnserver *)ss->server)->chquotacb || !username || !realm) {
+static int quota_acquire(ts_ur_super_session *ss, uint8_t *username) {
+  turn_turnserver *server = ss->server;
+  allocation_quota_t *q = &ss->quota;
+  if (q->charged || !server->chquotacb) {
     return 0;
   }
-
-  if (((turn_turnserver *)ss->server)->ct == TURN_CREDENTIALS_LONG_TERM && !(ss->origin_set)) {
+  if (server->ct == TURN_CREDENTIALS_LONG_TERM && !ss->origin_set) {
     return -1;
   }
-
-  return (((turn_turnserver *)ss->server)->chquotacb)(username, ss->oauth, (uint8_t *)realm);
-}
-
-static int inc_quota(ts_ur_super_session *ss, uint8_t *username) {
-  if (ss && !(ss->quota_used) && ss->server && ((turn_turnserver *)ss->server)->chquotacb && username) {
-
-    if (turn_charge_quota(ss, username, ss->realm_options.name) < 0) {
-
-      return -1;
-
-    } else {
-
-      STRCPY(ss->username, username);
-
-      /* Publish the key before marking the charge in use. */
-      STRCPY(ss->quota_username, username);
-      ss->quota_used = 1;
-    }
+  if (server->chquotacb(username, ss->oauth, (uint8_t *)ss->realm_options.name) < 0) {
+    return -1;
   }
-
+  STRCPY(q->username, username);
+  STRCPY(q->realm, ss->realm_options.name);
+  q->oauth = ss->oauth;
+  q->charged = true;
   return 0;
 }
 
-static void dec_quota(ts_ur_super_session *ss) {
-  if (ss && ss->quota_used && ss->server && ((turn_turnserver *)ss->server)->raqcb) {
-
-    ss->quota_used = 0;
-
-    (((turn_turnserver *)ss->server)->raqcb)(ss->quota_username, ss->oauth, (uint8_t *)ss->realm_options.name);
+static void quota_release(ts_ur_super_session *ss) {
+  turn_turnserver *server = ss->server;
+  allocation_quota_t *q = &ss->quota;
+  if (q->charged && server->raqcb) {
+    q->charged = false;
+    server->raqcb(q->username, q->oauth, q->realm);
   }
-}
-
-/* Move the allocation's charge into realm under the identity that took it. The
- * replacement is charged before the old one is dropped, so a rejected recharge
- * leaves the allocation counted in its current realm. */
-static int turn_move_quota(ts_ur_super_session *ss, uint8_t *realm) {
-  if (!ss || !ss->quota_used || !realm || !strcmp((char *)realm, (char *)ss->realm_options.name)) {
-    return 0;
-  }
-
-  if (turn_charge_quota(ss, ss->quota_username, realm) < 0) {
-    return -1;
-  }
-
-  dec_quota(ss);
-  ss->quota_used = 1;
-
-  return 0;
 }
 
 static void dec_bps(ts_ur_super_session *ss) {
@@ -603,7 +575,7 @@ int turn_session_info_copy_from(struct turn_session_info *tsi, ts_ur_super_sessi
     tsi->id = ss->id;
     tsi->bps = ss->bps;
     tsi->start_time = ss->start_time;
-    tsi->valid = is_allocation_valid(&(ss->alloc)) && !(ss->to_be_closed) && (ss->quota_used);
+    tsi->valid = is_allocation_valid(&(ss->alloc)) && !(ss->to_be_closed) && (ss->quota.charged);
     if (tsi->valid) {
       if (ss->alloc.relay_sessions[ALLOC_IPV4_INDEX].s) {
         tsi->expiration_time = ss->alloc.relay_sessions[ALLOC_IPV4_INDEX].expiration_time;
@@ -1465,6 +1437,17 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
         *reason = (const uint8_t *)"Request parameters are incompatible with TCP transport";
       }
 
+    } else if (server->is_draining) {
+      *err_code = 403;
+      *reason = (const uint8_t *)"Server is draining, then will shutdown, please try another server";
+    } else if (af4 && af6 && server->external_ip_set) {
+      /* RFC 8656 section 7.2: address rewriting prevents a dual allocation,
+       * but neither family is unsupported. Return 508 instead of 440. */
+      *err_code = 508;
+      *reason = (const uint8_t *)"Dual allocation cannot be supported in the current server configuration";
+    } else if (af4 && af6 && even_port > 0) {
+      *err_code = 400;
+      *reason = (const uint8_t *)"Even Port cannot be used with Dual Allocation";
     } else {
 
       if (*(server->mobility)) {
@@ -1477,12 +1460,15 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
           stun_adjust_allocate_lifetime(lifetime, *(server->max_allocate_lifetime), oauth_remaining_lifetime(ss));
       uint64_t out_reservation_token = 0;
 
-      if (inc_quota(ss, username) < 0) {
+      const bool had_quota = ss->quota.charged;
+      const bool had_bps = ss->bps != 0;
+      if (quota_acquire(ss, username) < 0) {
 
         *err_code = 486;
 
       } else {
 
+        STRCPY(ss->username, username);
         if (server->allocate_bps_func) {
           max_bps = ss->realm_options.perf_options.max_bps;
           if (max_bps && (!bps || (bps && (bps > max_bps)))) {
@@ -1502,31 +1488,6 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
         }
         if (af6) {
           af6 = STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV6;
-        }
-
-        if (af4 && af6) {
-          if (server->external_ip_set) {
-            /* RFC 8656 par. 7.2: both families are supported here, the server
-             * just cannot do a dual allocation with a rewritten external
-             * address -- 508 (Insufficient Capacity), not 440, so clients do
-             * not conclude the server lacks an address family entirely. */
-            *err_code = 508;
-            *reason = (const uint8_t *)"Dual allocation cannot be supported in the current server configuration";
-          }
-          if (even_port > 0) {
-            /* Unreachable backstop: the attribute loop above already rejects
-             * ADDITIONAL-ADDRESS-FAMILY + EVEN-PORT in both orderings. Kept
-             * with the same 400 the loop uses (malformed combination). */
-            *err_code = 400;
-            *reason = (const uint8_t *)"Even Port cannot be used with Dual Allocation";
-          }
-        }
-
-        if (server->is_draining) {
-          // Don't allow new allocations if we are draining
-          *err_code = 403; // 403 (Forbidden): RFC8656 - The request is valid, but the server is refusing to perform it,
-                           // likely due to administrative restrictions....
-          *reason = (const uint8_t *)"Server is draining, then will shutdown, please try another server";
         }
 
         if (!(*err_code)) {
@@ -1559,7 +1520,6 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
                 create_relay_connection(server, ss, lifetime, af6, transport, even_port, in_reservation_token,
                                         &out_reservation_token, err_code, reason, tcp_peer_accept_connection);
             if (af6res < 0) {
-              set_relay_session_failure(alloc, AF_INET6);
               if (!(*err_code)) {
                 *err_code = 437;
               }
@@ -1569,7 +1529,6 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
                 create_relay_connection(server, ss, lifetime, af4, transport, even_port, in_reservation_token,
                                         &out_reservation_token, err_code, reason, tcp_peer_accept_connection);
             if (af4res < 0) {
-              set_relay_session_failure(alloc, AF_INET);
               if (!(*err_code)) {
                 *err_code = 437;
               }
@@ -1582,7 +1541,6 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
                   create_relay_connection(server, ss, lifetime, af4, transport, even_port, in_reservation_token,
                                           &out_reservation_token, &err_code4, &reason4, tcp_peer_accept_connection);
               if (af4res < 0) {
-                set_relay_session_failure(alloc, AF_INET);
                 if (!err_code4) {
                   err_code4 = 440;
                 }
@@ -1593,7 +1551,6 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
                   create_relay_connection(server, ss, lifetime, af6, transport, even_port, in_reservation_token,
                                           &out_reservation_token, &err_code6, &reason6, tcp_peer_accept_connection);
               if (af6res < 0) {
-                set_relay_session_failure(alloc, AF_INET6);
                 if (!err_code6) {
                   err_code6 = 440;
                 }
@@ -1610,12 +1567,23 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
               } else {
                 *err_code = err_code4;
               }
+            } else if (err_code4 || err_code6) {
+              /* Only partial success needs a placeholder on retransmit. */
+              set_relay_session_failure(alloc, err_code4 ? AF_INET : AF_INET6);
             }
           }
         }
 
         if (*err_code) {
 
+          /* Roll back only this attempt. A successful single-family fallback
+           * in a dual allocation reaches the success branch below. */
+          if (!had_bps) {
+            dec_bps(ss);
+          }
+          if (!had_quota) {
+            quota_release(ss);
+          }
           if (!(*reason)) {
             *reason = (const uint8_t *)"Cannot create relay endpoint(s)";
           }
@@ -1702,15 +1670,12 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
   return 0;
 }
 
-/* Copy orig_ss's auth context onto ss. The quota charge is deliberately left
- * alone: it belongs to the allocation session that took it, so a mobility resume
- * never charges the temporary resuming session and a rotated OAuth key id does
- * not have to be re-charged mid-allocation. */
+/* A mobility handoff can update credentials. The allocation retains its
+ * original realm and quota charge even when the OAuth key id changes. */
 static void copy_auth_parameters(ts_ur_super_session *orig_ss, ts_ur_super_session *ss) {
   if (orig_ss && ss) {
     memcpy(ss->nonce, orig_ss->nonce, sizeof(ss->nonce));
     ss->nonce_expiration_time = orig_ss->nonce_expiration_time;
-    memcpy(&(ss->realm_options), &(orig_ss->realm_options), sizeof(ss->realm_options));
     memcpy(ss->username, orig_ss->username, sizeof(ss->username));
     ss->hmackey_set = orig_ss->hmackey_set;
     memcpy(ss->hmackey, orig_ss->hmackey, sizeof(ss->hmackey));
@@ -2034,8 +1999,6 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
             *reason = (const uint8_t *)"Software error: invalid mobile client socket (new)";
           } else {
 
-            get_realm_options_by_name(orig_ss->realm_options.name, &(ss->realm_options));
-
             // Check security:
             int postpone_reply = 0;
 
@@ -2050,7 +2013,8 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
             // grace period, so drop any charge this resuming session holds and
             // do not charge it again.
             if (!oauth_lookup_matches_request(ss, tid, in_buffer->nbh)) {
-              dec_quota(ss);
+              quota_release(ss);
+              ss->realm_options = orig_ss->realm_options;
               copy_auth_parameters(orig_ss, ss);
             }
 
@@ -3632,6 +3596,35 @@ static int create_challenge_response(ts_ur_super_session *ss, stun_tid *tid, int
   return 0;
 }
 
+/* The OAuth lookup has already verified integrity. Sign the rejection with
+ * the presented key without installing it on the surviving allocation. */
+static void reject_wrong_realm(turn_turnserver *server, ts_ur_super_session *ss, ioa_network_buffer_handle request,
+                               uint16_t method, int oauth, hmackey_t key, password_t pwd) {
+  ioa_network_buffer_handle reply = ioa_network_buffer_allocate(server->e);
+  if (!reply) {
+    return;
+  }
+  stun_tid tid;
+  const uint8_t *data = ioa_network_buffer_data(request);
+  size_t len = ioa_network_buffer_get_size(request);
+  stun_tid_from_message_str(data, len, &tid);
+  const int error = method == STUN_METHOD_ALLOCATE ? 437 : 441;
+  uint8_t *buf = ioa_network_buffer_data(reply);
+  len = ioa_network_buffer_get_size(reply);
+  stun_init_error_response_str(method, buf, &len, error, NULL, &tid, server->include_reason_string);
+  ioa_network_buffer_set_size(reply, len);
+  maybe_add_software_attribute(server, reply);
+  len = ioa_network_buffer_get_size(reply);
+  if (!turn_attr_add_integrity_key_len_str(server->ct, buf, &len, key, turn_auth_hmackey_size(server, oauth), pwd,
+                                           SHATYPE_DEFAULT) ||
+      ((server->fingerprint || ss->enforce_fingerprints) && !stun_attr_add_fingerprint_str(buf, &len))) {
+    ioa_network_buffer_delete(server->e, reply);
+    return;
+  }
+  ioa_network_buffer_set_size(reply, len);
+  write_client_connection(server, ss, reply, TTL_IGNORE, TOS_IGNORE);
+}
+
 static void resume_processing_after_username_check(int success, turn_key_lookup_result key_lookup, int oauth,
                                                    uint64_t oauth_expiration_time, hmackey_t hmackey, password_t pwd,
                                                    turn_turnserver *server, uint64_t ctxkey, ioa_net_data *in_buffer,
@@ -3641,8 +3634,6 @@ static void resume_processing_after_username_check(int success, turn_key_lookup_
 
     ts_ur_super_session *ss = get_session_from_map(server, (turnsession_id)ctxkey);
     if (ss && ss->client_socket) {
-      turn_turnserver *server = (turn_turnserver *)ss->server;
-
       ss->key_lookup_result = success ? TURN_KEY_LOOKUP_OK : key_lookup;
 
       if (server->oauth) {
@@ -3656,27 +3647,28 @@ static void resume_processing_after_username_check(int success, turn_key_lookup_
         }
       }
 
-      if (success) {
-        memcpy(ss->hmackey, hmackey, sizeof(hmackey_t));
-        ss->hmackey_set = 1;
-        ss->oauth = oauth;
-        ss->oauth_expiration_time = oauth_expiration_time;
-        memcpy(ss->pwd, pwd, sizeof(password_t));
-        if (realm && realm[0] && strcmp((char *)realm, ss->realm_options.name)) {
-          /* Keep the allocation counted across the transfer: charge the new
-           * realm before dropping the old one, and stay put if that is
-           * rejected. */
-          if (turn_move_quota(ss, realm) == 0) {
-            get_realm_options_by_name((char *)realm, &(ss->realm_options));
-          } else {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING,
-                          "realm transfer rejected for session %018llu: allocation quota reached\n",
-                          (unsigned long long)ss->id);
+      /* Only a new Allocate may select a realm from its OAuth key. A mobility
+       * Refresh runs on a temporary session already bound to the owner's realm. */
+      const bool different_realm = success && realm && realm[0] && strcmp((char *)realm, ss->realm_options.name);
+      const uint16_t method = different_realm ? stun_get_method_str(ioa_network_buffer_data(in_buffer->nbh),
+                                                                    ioa_network_buffer_get_size(in_buffer->nbh))
+                                              : 0;
+      if (different_realm && (method != STUN_METHOD_ALLOCATE || is_allocation_valid(&ss->alloc) || ss->quota.charged)) {
+        ss->oauth_lookup_done = false;
+        reject_wrong_realm(server, ss, in_buffer->nbh, method, oauth, hmackey, pwd);
+      } else {
+        if (success) {
+          memcpy(ss->hmackey, hmackey, sizeof(hmackey_t));
+          ss->hmackey_set = 1;
+          ss->oauth = oauth;
+          ss->oauth_expiration_time = oauth_expiration_time;
+          memcpy(ss->pwd, pwd, sizeof(password_t));
+          if (different_realm) {
+            get_realm_options_by_name((char *)realm, &ss->realm_options);
           }
         }
+        read_client_connection(server, ss, in_buffer, 0, 0);
       }
-
-      read_client_connection(server, ss, in_buffer, 0, 0);
 
       close_ioa_socket_after_processing_if_necessary(ss->client_socket);
 
@@ -3838,8 +3830,11 @@ static int check_stun_auth(turn_turnserver *server, ts_ur_super_session *ss, stu
   } else if (ss->username[0]) {
     if (strcmp((char *)ss->username, (char *)usname)) {
       if (ss->oauth) {
-        ss->hmackey_set = 0;
-        STRCPY(ss->username, usname);
+        /* Keep the current credentials until the token and its realm are verified. */
+        if (!server->oauth || (method != STUN_METHOD_ALLOCATE && method != STUN_METHOD_REFRESH)) {
+          ss->hmackey_set = 0;
+          STRCPY(ss->username, usname);
+        }
       } else {
         if (method == STUN_METHOD_ALLOCATE) {
           *err_code = 437;
@@ -4012,6 +4007,9 @@ static int check_stun_auth(turn_turnserver *server, ts_ur_super_session *ss, stu
     return create_challenge_response(ss, tid, resp_constructed, err_code, reason, nbh, method);
   }
 
+  if (ss->oauth && (method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH)) {
+    STRCPY(ss->username, usname);
+  }
   *message_integrity = 1;
 
   return 0;
@@ -4769,7 +4767,7 @@ int shutdown_client_connection(turn_turnserver *server, ts_ur_super_session *ss,
 
   /* Final teardown: the allocation is gone, so release its quota and bandwidth
    * charge now (a first-stage mobility close returned above without releasing). */
-  dec_quota(ss);
+  quota_release(ss);
   dec_bps(ss);
 
   /* RFC 8016 mobility handoff: this session is being freed. If it is part of a
