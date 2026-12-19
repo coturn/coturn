@@ -251,23 +251,23 @@ turn_time_t get_turn_server_time(turn_turnserver *server) {
 
 /////////////////// quota //////////////////////
 
-static int quota_acquire(ts_ur_super_session *ss, uint8_t *username) {
+static bool quota_acquire(ts_ur_super_session *ss, uint8_t *username) {
   turn_turnserver *server = ss->server;
   allocation_quota_t *q = &ss->quota;
   if (q->charged || !server->chquotacb) {
-    return 0;
+    return true;
   }
   if (server->ct == TURN_CREDENTIALS_LONG_TERM && !ss->origin_set) {
-    return -1;
+    return false;
   }
   if (server->chquotacb(username, ss->oauth, (uint8_t *)ss->realm_options.name) < 0) {
-    return -1;
+    return false;
   }
   STRCPY(q->username, username);
   STRCPY(q->realm, ss->realm_options.name);
   q->oauth = ss->oauth;
   q->charged = true;
-  return 0;
+  return true;
 }
 
 static void quota_release(ts_ur_super_session *ss) {
@@ -1462,7 +1462,7 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
 
       const bool had_quota = ss->quota.charged;
       const bool had_bps = ss->bps != 0;
-      if (quota_acquire(ss, username) < 0) {
+      if (!quota_acquire(ss, username)) {
 
         *err_code = 486;
 

@@ -1074,14 +1074,25 @@ static void expect_allocate_error(int expected) {
   TEST_ASSERT_EQUAL_INT(expected, error);
 }
 
+static void test_quota_acquire_denial_leaves_session_uncharged(void) {
+  begin_quota_allocate();
+  ss.origin_set = false;
+  TEST_ASSERT_FALSE(quota_acquire(&ss, ss.username));
+  TEST_ASSERT_EQUAL_INT(0, charges);
+  ss.origin_set = true;
+  server.chquotacb = record_quota_realm;
+  TEST_ASSERT_FALSE(quota_acquire(&ss, ss.username));
+  TEST_ASSERT_FALSE(ss.quota.charged);
+}
+
 static void test_quota_tracks_original_identity(void) {
   begin_quota_allocate();
   ss.oauth = true;
-  TEST_ASSERT_EQUAL_INT(0, quota_acquire(&ss, ss.username));
+  TEST_ASSERT_TRUE(quota_acquire(&ss, ss.username));
   ss.oauth = false;
   snprintf((char *)ss.username, sizeof(ss.username), "rotated");
   snprintf(ss.realm_options.name, sizeof(ss.realm_options.name), "%s", OTHER_REALM);
-  TEST_ASSERT_EQUAL_INT(0, quota_acquire(&ss, ss.username));
+  TEST_ASSERT_TRUE(quota_acquire(&ss, ss.username));
   TEST_ASSERT_EQUAL_INT(1, charges);
   TEST_ASSERT_EQUAL_STRING(SESSION_REALM, quota_realm);
   TEST_ASSERT_EQUAL_STRING(SESSION_REALM, ss.quota.realm);
@@ -1127,7 +1138,7 @@ static void test_relay_failure_returns_new_reservations(void) {
 
 static void test_relay_failure_preserves_existing_reservations(void) {
   begin_quota_allocate();
-  TEST_ASSERT_EQUAL_INT(0, quota_acquire(&ss, ss.username));
+  TEST_ASSERT_TRUE(quota_acquire(&ss, ss.username));
   ss.bps = record_bandwidth(100, true);
   add_missing_reservation();
   expect_allocate_error(508);
@@ -1558,6 +1569,7 @@ int main(void) {
   RUN_TEST(test_channel_bind_without_a_valid_allocation_reports_mismatch);
   RUN_TEST(test_channel_bind_uses_first_of_duplicate_peer_addresses);
   RUN_TEST(test_channel_bind_permits_only_the_first_peer);
+  RUN_TEST(test_quota_acquire_denial_leaves_session_uncharged);
   RUN_TEST(test_quota_tracks_original_identity);
   RUN_TEST(test_draining_skips_quota);
   RUN_TEST(test_bandwidth_failure_returns_quota);
