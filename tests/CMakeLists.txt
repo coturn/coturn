@@ -384,6 +384,13 @@ target_link_libraries(test_prometheus PRIVATE unity Threads::Threads)
 add_test(NAME test_prometheus COMMAND test_prometheus)
 list(APPEND COTURN_TEST_TARGETS test_prometheus)
 
+if(TARGET turnserver AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME test_udp_to_tcp_write_limit COMMAND ${CMAKE_COMMAND}
+        "-Dserver=$<TARGET_FILE:turnserver>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test_udp_to_tcp_write_limit.cmake")
+    list(APPEND COTURN_TEST_TARGETS turnserver)
+endif()
+
 if(TARGET turnadmin AND NOT CMAKE_CROSSCOMPILING)
     get_target_property(db_definitions turnserver COMPILE_DEFINITIONS)
     add_test(NAME test_db_diagnostics COMMAND ${CMAKE_COMMAND}

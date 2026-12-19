@@ -487,6 +487,15 @@ Options with values:
 
 --sock-buf-size		Set socket buffer size to a new value (in bytes).
 
+--udp-to-tcp-write-limit <bytes>
+			Limit queued output per TCP/TLS client connection.
+			Accepts 32768 to 16777216 bytes. Default 131072 (128 KiB).
+			Writes reaching or exceeding the limit are dropped. UDP relay
+			traffic and TURN control replies share the queue. Larger limits
+			absorb bursts but increase possible delay and memory use.
+			Set 32768 to restore the previous limit. TCP relay data
+			connections retain their separate 192 KiB threshold.
+
 -u, --user		Long-term security mechanism credentials user account,
 			in the column-separated form username:key.
 			Multiple user accounts may be used in the command line.

@@ -75,7 +75,10 @@ extern "C" {
 #define IOA_UDP_SENDMMSG_MAX_BATCH (32)
 
 #define BUFFEREVENT_HIGH_WATERMARK (128 << 10)
-#define BUFFEREVENT_MAX_UDP_TO_TCP_WRITE (64 << 9)
+#define BUFFEREVENT_MAX_OTHER_WRITE (32U << 10)
+#define UDP_TO_TCP_WRITE_LIMIT_DEFAULT (128U << 10)
+#define UDP_TO_TCP_WRITE_LIMIT_MIN (32U << 10)
+#define UDP_TO_TCP_WRITE_LIMIT_MAX (16U << 20)
 #define BUFFEREVENT_MAX_TCP_TO_TCP_WRITE (192 << 10)
 
 typedef unsigned char recv_ttl_t;
@@ -174,6 +177,9 @@ struct _ioa_engine {
   uint64_t prom_packets_dropped;
   uint64_t prom_packets_processed_flushed;
   uint64_t prom_packets_dropped_flushed;
+  /* Pending drops, consumed by the engine timer even without Prometheus. */
+  uint64_t write_dropped_packets;
+  uint64_t write_dropped_bytes;
 #if defined(__linux__)
   struct ioa_socket_recvmmsg_state *udp_recvmmsg_state;
   uint64_t udp_recvmmsg_calls;

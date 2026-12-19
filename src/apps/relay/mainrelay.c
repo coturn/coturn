@@ -176,6 +176,7 @@ turn_params_t turn_params = {
     DEFAULT_GENERAL_RELAY_SERVERS_NUMBER, /*general_relay_servers_number*/
     false,                                /*relay_threads_configured*/
     UR_SERVER_SOCK_BUF_SIZE,
+    UDP_TO_TCP_WRITE_LIMIT_DEFAULT,
 
     ////////////// Auth server /////////////////////////////////////
     "",
@@ -1068,6 +1069,7 @@ static char Usage[] =
     " --max-port			<port>		Upper bound of the UDP port range for relay endpoints "
     "allocation.\n"
     "						Default value is 65535, according to RFC 5766.\n"
+    "--udp-to-tcp-write-limit <bytes>  TCP/TLS client output queue limit (32768-16777216, default 131072).\n"
     "--sock-buf-size   <number>	Size of the socket buffer for UDP sockets (in bytes).\n"
     " -v, --verbose					'Moderate' verbose mode.\n"
     " -V, --Verbose					Extra verbose mode, very annoying (for debug purposes only).\n"
@@ -1592,6 +1594,7 @@ enum EXTRA_OPTS {
   MIN_PORT_OPT,
   MAX_PORT_OPT,
   SOCK_BUF_SIZE_OPT,
+  UDP_TO_TCP_WRITE_LIMIT_OPT,
   STALE_NONCE_OPT,
   MAX_ALLOCATE_LIFETIME_OPT,
   CHANNEL_LIFETIME_OPT,
@@ -1725,6 +1728,7 @@ static const struct myoption long_options[] = {
     {"min-port", required_argument, NULL, MIN_PORT_OPT},
     {"max-port", required_argument, NULL, MAX_PORT_OPT},
     {"sock-buf-size", required_argument, NULL, SOCK_BUF_SIZE_OPT},
+    {"udp-to-tcp-write-limit", required_argument, NULL, UDP_TO_TCP_WRITE_LIMIT_OPT},
     {"lt-cred-mech", optional_argument, NULL, 'a'},
     {"no-auth", optional_argument, NULL, 'z'},
     {"user", required_argument, NULL, 'u'},
@@ -2332,6 +2336,19 @@ static void set_option(int c, char *value) {
   case MAX_PORT_OPT:
     turn_params.max_port = get_port_value(value);
     break;
+  case UDP_TO_TCP_WRITE_LIMIT_OPT: {
+    char *end = NULL;
+    errno = 0;
+    const unsigned long limit = value ? strtoul(value, &end, 10) : 0;
+    if (!value || !isdigit((unsigned char)value[0]) || errno || *end || limit < UDP_TO_TCP_WRITE_LIMIT_MIN ||
+        limit > UDP_TO_TCP_WRITE_LIMIT_MAX) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Invalid udp-to-tcp-write-limit: expected %u to %u bytes\n",
+                    UDP_TO_TCP_WRITE_LIMIT_MIN, UDP_TO_TCP_WRITE_LIMIT_MAX);
+      exit(EXIT_FAILURE);
+    }
+    turn_params.udp_to_tcp_write_limit = (size_t)limit;
+    break;
+  }
   case SOCK_BUF_SIZE_OPT:
     turn_params.sock_buf_size = atoi(value);
     if (turn_params.sock_buf_size <= 0) {
