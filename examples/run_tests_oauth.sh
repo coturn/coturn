@@ -103,7 +103,9 @@ start_turnserver() {
         turnserver_pid=""
     fi
     : > "$TURN_LOG"
-    "$BINDIR/turnserver" --lt-cred-mech --oauth --db="$OAUTH_DB" --realm=north.gov \
+    # The test keys span multiple realms. Keep the OAuth server name used to
+    # encode and validate tokens stable when a key selects a non-default realm.
+    "$BINDIR/turnserver" --lt-cred-mech --oauth --db="$OAUTH_DB" --realm=north.gov --server-name=north.gov \
         --allow-loopback-peers \
         --listening-ip=127.0.0.1 --relay-ip=127.0.0.1 \
         --listening-port="$SERVER_PORT" \
