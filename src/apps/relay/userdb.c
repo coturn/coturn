@@ -1306,7 +1306,7 @@ static void append_ip_range(ip_range_list_t *list, const char *range, const char
 /* A candidate extracted from a malformed connection string may contain credentials.
  * Resolve a single hostname (including hyphens) without logging or displaying it. */
 int add_db_host_to_deny_list(const char *host, ip_range_list_t *list) {
-  ioa_addr addr;
+  ioa_addr addr = {0};
   if (make_ioa_addr_quiet((const uint8_t *)host, 0, &addr) < 0) {
     return -1;
   }
