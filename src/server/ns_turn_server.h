@@ -103,22 +103,22 @@ typedef enum {
 struct _turn_turnserver;
 typedef struct _turn_turnserver turn_turnserver;
 
-typedef void (*get_username_resume_cb)(int success, turn_key_lookup_result key_lookup, int oauth,
+typedef void (*get_username_resume_cb)(bool success, turn_key_lookup_result key_lookup, bool oauth,
                                        uint64_t oauth_expiration_time, hmackey_t hmackey, password_t pwd,
                                        turn_turnserver *server, uint64_t ctxkey, ioa_net_data *in_buffer,
                                        uint8_t *realm);
-typedef uint8_t *(*get_user_key_cb)(turnserver_id id, turn_credential_type ct, int in_oauth, int *out_oauth,
+typedef uint8_t *(*get_user_key_cb)(turnserver_id id, turn_credential_type ct, bool in_oauth, bool *out_oauth,
                                     uint8_t *uname, uint8_t *realm, get_username_resume_cb resume,
-                                    ioa_net_data *in_buffer, uint64_t ctxkey, int *postpone_reply);
+                                    ioa_net_data *in_buffer, uint64_t ctxkey, bool *postpone_reply);
 typedef int (*check_new_allocation_quota_cb)(uint8_t *username, bool oauth, uint8_t *realm);
 typedef void (*release_allocation_quota_cb)(uint8_t *username, bool oauth, uint8_t *realm);
 typedef int (*send_socket_to_relay_cb)(turnserver_id id, uint64_t cid, stun_tid *tid, ioa_socket_handle s,
-                                       int message_integrity, MESSAGE_TO_RELAY_TYPE rmt, ioa_net_data *nd,
+                                       bool message_integrity, MESSAGE_TO_RELAY_TYPE rmt, ioa_net_data *nd,
                                        int can_resume);
 typedef int (*send_turn_session_info_cb)(struct turn_session_info *tsi);
 typedef void (*send_https_socket_cb)(ioa_socket_handle s);
 
-typedef band_limit_t (*allocate_bps_cb)(band_limit_t bps, int positive);
+typedef band_limit_t (*allocate_bps_cb)(band_limit_t bps, bool positive);
 typedef void (*unauthenticated_401_metric_cb)(void);
 /* Every UDP reply to an unverified source (401, and the listener's stateless
  * 400/437/438), with its rate-limit verdict; SENT when the limit is off. */
@@ -198,7 +198,7 @@ struct _turn_turnserver {
   allocate_bps_cb allocate_bps_func;
 
   /* oAuth: */
-  int oauth;
+  bool oauth;
   const char *oauth_server_name;
   /* Points into turn_params: truncate the OAuth mac_key to 16 bytes for MESSAGE-INTEGRITY, for
      peers built against the old non-RFC 7635 behavior. NULL means off. */
@@ -277,7 +277,7 @@ void init_turn_server(
     int self_udp_balance, bool *no_multicast_peers, bool *allow_loopback_peers, ip_range_list_t *ip_whitelist,
     ip_range_list_t *ip_blacklist, send_socket_to_relay_cb send_socket_to_relay, bool *secure_stun, bool *mobility,
     int server_relay, send_turn_session_info_cb send_turn_session_info, send_https_socket_cb send_https_socket,
-    int sock_buf_size, allocate_bps_cb allocate_bps_func, int oauth, const char *oauth_server_name,
+    int sock_buf_size, allocate_bps_cb allocate_bps_func, bool oauth, const char *oauth_server_name,
     const char *acme_redirect, ALLOCATION_DEFAULT_ADDRESS_FAMILY allocation_default_address_family, bool *log_binding,
     bool *stun_backward_compatibility, bool *rfc5766_channel_numbers, bool *rfc3489_compatibility,
     bool *respond_http_unsupported, bool include_reason_string, turn_ratelimit_mode *ratelimit_unauthorized_mode,
@@ -318,7 +318,7 @@ turn_time_t turn_server_stateless_nonce_lifetime(const turn_turnserver *server);
 bool turn_server_unauthenticated_reply_suppressed(turn_turnserver *server, const ioa_addr *src, int err_code);
 
 int turnserver_accept_tcp_client_data_connection(turn_turnserver *server, tcp_connection_id tcid, stun_tid *tid,
-                                                 ioa_socket_handle s, int message_integrity, ioa_net_data *nd,
+                                                 ioa_socket_handle s, bool message_integrity, ioa_net_data *nd,
                                                  int can_resume);
 
 int report_turn_session_info(turn_turnserver *server, ts_ur_super_session *ss, int force_invalid);

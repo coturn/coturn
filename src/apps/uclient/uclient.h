@@ -157,7 +157,7 @@ extern uclient_load_mode load_mode;
 
 extern char origin[STUN_MAX_ORIGIN_SIZE + 1];
 
-extern int oauth;
+extern bool oauth;
 extern oauth_key okey_array[3];
 
 #define UCLIENT_SESSION_LIFETIME (777)
