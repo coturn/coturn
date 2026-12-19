@@ -152,9 +152,47 @@ static void test_detach_same_fd_preserves_ttl_tos_cache(void) {
   free(e);
 }
 
+static void test_shared_relay_survives_peer_send_error_and_close_check(void) {
+  ioa_engine_handle e = make_engine();
+  ioa_addr local = {0};
+  ioa_addr peer = {0};
+  evutil_socket_t fd = -1;
+  make_loopback_pair(&local, &peer, &fd);
+  ioa_socket_handle relay = create_ioa_socket_from_fd(e, fd, NULL, UDP_SOCKET, RELAY_SOCKET, NULL, &local);
+  TEST_ASSERT_NOT_NULL(relay);
+  e->mp_sock_v4 = relay;
+  e->mp_enabled = 1;
+
+  addr_set_port(&peer, 0);
+  ioa_network_buffer_handle nbh = ioa_network_buffer_allocate(e);
+  TEST_ASSERT_NOT_NULL(nbh);
+  ioa_network_buffer_data(nbh)[0] = 42;
+  ioa_network_buffer_set_size(nbh, 1);
+  TEST_ASSERT_TRUE(send_data_from_ioa_socket_nbh(relay, &peer, nbh, TTL_IGNORE, TOS_IGNORE, NULL) < 0);
+  TEST_ASSERT_FALSE(ioa_socket_tobeclosed(relay));
+
+  /* The close check must also guard against a flag set by another path. */
+  relay->tobeclosed = 1;
+  close_ioa_socket_after_processing_if_necessary(relay);
+  TEST_ASSERT_EQUAL_PTR(relay, e->mp_sock_v4);
+  TEST_ASSERT_FALSE(ioa_socket_tobeclosed(relay));
+
+  addr_set_port(&peer, 9);
+  nbh = ioa_network_buffer_allocate(e);
+  TEST_ASSERT_NOT_NULL(nbh);
+  ioa_network_buffer_data(nbh)[0] = 43;
+  ioa_network_buffer_set_size(nbh, 1);
+  TEST_ASSERT_EQUAL_INT(1, send_data_from_ioa_socket_nbh(relay, &peer, nbh, TTL_IGNORE, TOS_IGNORE, NULL));
+
+  e->mp_sock_v4 = NULL;
+  close_ioa_socket(relay);
+  free(e);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_detach_new_fd_rejects_stale_child_ttl_tos_cache);
   RUN_TEST(test_detach_same_fd_preserves_ttl_tos_cache);
+  RUN_TEST(test_shared_relay_survives_peer_send_error_and_close_check);
   return UNITY_END();
 }

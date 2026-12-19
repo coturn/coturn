@@ -554,6 +554,32 @@ static void test_send_to_unpermitted_peer_is_dropped_without_error(void) {
   TEST_ASSERT_NULL(allocation_get_permission(&(ss.alloc), &peer));
 }
 
+/* A permission covers the peer IP regardless of port. Even with that
+ * permission, a Send indication must not reach the relay socket at port 0. */
+static void test_send_to_permitted_peer_port_zero_is_dropped(void) {
+  ioa_addr peer;
+  make_addr(&peer, PEER_A, 0);
+  add_permission(PEER_A, PEER_PORT_A);
+  const uint8_t payload[] = {0xaa};
+  make_send_indication(&peer, 1, payload, sizeof(payload));
+
+  TEST_ASSERT_EQUAL_INT(400, run_send());
+  TEST_ASSERT_EQUAL_INT(0, sent_capture.calls);
+  TEST_ASSERT_EQUAL_UINT64(0, ss.peer_sent_packets);
+}
+
+static void test_send_uses_first_zero_port_peer_without_falling_through(void) {
+  ioa_addr peers[2];
+  make_addr(&peers[0], PEER_A, 0);
+  make_addr(&peers[1], PEER_A, PEER_PORT_A);
+  add_permission(PEER_A, PEER_PORT_A);
+  const uint8_t payload[] = {0xbb};
+  make_send_indication(peers, 2, payload, sizeof(payload));
+
+  TEST_ASSERT_EQUAL_INT(400, run_send());
+  TEST_ASSERT_EQUAL_INT(0, sent_capture.calls);
+}
+
 /* RFC 8656 Section 11.2: the DATA attribute is allowed to carry zero bytes. */
 static void test_send_relays_zero_length_data(void) {
   ioa_addr peer;
@@ -1553,6 +1579,8 @@ int main(void) {
   RUN_TEST(test_send_uses_first_of_many_duplicate_peer_addresses);
   RUN_TEST(test_send_without_peer_address_is_discarded);
   RUN_TEST(test_send_to_unpermitted_peer_is_dropped_without_error);
+  RUN_TEST(test_send_to_permitted_peer_port_zero_is_dropped);
+  RUN_TEST(test_send_uses_first_zero_port_peer_without_falling_through);
   RUN_TEST(test_send_relays_zero_length_data);
   RUN_TEST(test_send_without_data_is_discarded);
   RUN_TEST(test_send_uses_first_of_duplicate_data);

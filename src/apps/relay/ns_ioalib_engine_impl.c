@@ -1523,6 +1523,10 @@ ioa_socket_handle mp_get_socket(ioa_engine_handle e, int af) {
   return (af == AF_INET6) ? e->mp_sock_v6 : e->mp_sock_v4;
 }
 
+static bool is_shared_multiplex_peer_socket(const ioa_socket_handle s) {
+  return s && s->e && (s == s->e->mp_sock_v4 || s == s->e->mp_sock_v6);
+}
+
 uint16_t mp_get_port(ioa_engine_handle e, int af) {
   if (!e || !e->mp_enabled) {
     return 0;
@@ -3446,6 +3450,12 @@ static void socket_input_handler(evutil_socket_t fd, short what, void *arg) {
 
 void close_ioa_socket_after_processing_if_necessary(ioa_socket_handle s) {
   if (s && ioa_socket_tobeclosed(s)) {
+    /* Allocations and the engine retain this socket for the lifetime of the
+     * relay thread. A failed send to one peer must not free it. */
+    if (is_shared_multiplex_peer_socket(s)) {
+      s->tobeclosed = 0;
+      return;
+    }
 
     if (s->special_session) {
       free(s->special_session);
@@ -4417,7 +4427,10 @@ int send_data_from_ioa_socket_nbh(ioa_socket_handle s, ioa_addr *dest_addr, ioa_
       udp_sendmmsg_flush_if_pending();
       ret = udp_send(s, dest_addr, (char *)ioa_network_buffer_data(nbh), ioa_network_buffer_get_size(nbh));
       if (ret < 0) {
-        s->tobeclosed = 1;
+        /* A destination error cannot invalidate the per-thread shared relay. */
+        if (!is_shared_multiplex_peer_socket(s)) {
+          s->tobeclosed = 1;
+        }
 #if defined(EADDRNOTAVAIL)
         const int perr = socket_errno();
 #endif

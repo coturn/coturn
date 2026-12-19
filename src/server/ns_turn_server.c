@@ -3326,7 +3326,7 @@ static int handle_turn_send(turn_turnserver *server, ts_ur_super_session *ss, in
 
       *err_code = 420;
 
-    } else if (!addr_any(&peer_addr) && len >= 0) {
+    } else if (!addr_any(&peer_addr) && addr_get_port(&peer_addr) != 0 && len >= 0) {
 
       turn_permission_info *tinfo = NULL;
 
