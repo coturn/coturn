@@ -44,6 +44,7 @@ target_include_directories(test_ratelimit PRIVATE ../src/server ../src)
 
 coturn_add_test(test_udp_pending ../src/apps/relay/turn_udp_pending.c)
 target_include_directories(test_udp_pending PRIVATE ../src)
+target_link_libraries(test_udp_pending PRIVATE Threads::Threads)
 
 # DTLS half-open global + per-source caps. The accounting module is
 # self-contained, so compile it into the test binary.
@@ -205,6 +206,26 @@ if(OPENSSL_FOUND AND LIBEVENT_FOUND)
         turnclient unity OpenSSL::SSL OpenSSL::Crypto ${LIBEVENT_LIBRARIES})
     add_test(NAME test_detach_socket_ttl COMMAND test_detach_socket_ttl)
     list(APPEND COTURN_TEST_TARGETS test_detach_socket_ttl)
+
+    add_executable(test_ioa_timer
+        test_ioa_timer.c
+        test_detach_socket_ttl_stubs.c
+        ../src/apps/relay/ns_ioalib_engine_impl.c
+        ../src/apps/relay/turn_dtls_half_open.c
+        ../src/apps/relay/turn_udp_pending.c)
+    target_include_directories(test_ioa_timer PRIVATE
+        ../src/apps/relay ../src/server ../src/apps/common ../src ../src/client
+        ${OPENSSL_INCLUDE_DIR} ${LIBEVENT_INCLUDE_DIRS})
+    target_compile_definitions(test_ioa_timer PRIVATE
+        TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_PROMETHEUS
+        TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+        _FILE_OFFSET_BITS=64
+        event_new=test_event_new event_add=test_event_add event_free=test_event_free)
+    target_link_directories(test_ioa_timer PRIVATE ${LIBEVENT_LIBRARY_DIRS})
+    target_link_libraries(test_ioa_timer PRIVATE
+        turnclient unity OpenSSL::SSL OpenSSL::Crypto ${LIBEVENT_LIBRARIES})
+    add_test(NAME test_ioa_timer COMMAND test_ioa_timer)
+    list(APPEND COTURN_TEST_TARGETS test_ioa_timer)
 else()
     message(STATUS "OpenSSL/libevent not found; skipping test_detach_socket_ttl")
 endif()

@@ -49,8 +49,6 @@ LINK_STUB(ioa_create_connecting_tcp_relay_socket)
 LINK_STUB(set_do_not_use_df)
 
 /* Timers. */
-LINK_STUB(delete_ioa_timer)
-LINK_STUB(set_ioa_timer)
 
 /* Realms, access lists, reporting. */
 LINK_STUB(get_default_realm_options)

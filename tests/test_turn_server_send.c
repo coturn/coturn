@@ -153,6 +153,29 @@ void stun_report_binding(void *session, STUN_PROMETHEUS_METRIC_TYPE type) {
 
 /* A fixture session lives on the stack. Observe the close without freeing it. */
 static unsigned deferred_closes;
+static unsigned timer_deletes;
+static unsigned timer_sets;
+static bool timer_create_fails;
+static int timer_interval;
+static int timer_token;
+
+ioa_timer_handle set_ioa_timer(ioa_engine_handle e, int secs, int ms, ioa_timer_event_handler cb, void *ctx,
+                               int persist, const char *txt) {
+  UNUSED_ARG(e);
+  UNUSED_ARG(ms);
+  UNUSED_ARG(cb);
+  UNUSED_ARG(ctx);
+  UNUSED_ARG(persist);
+  UNUSED_ARG(txt);
+  ++timer_sets;
+  timer_interval = secs;
+  return timer_create_fails ? NULL : &timer_token;
+}
+
+void delete_ioa_timer(ioa_timer_handle th) {
+  UNUSED_ARG(th);
+  ++timer_deletes;
+}
 void close_ioa_socket_after_processing_if_necessary(ioa_socket_handle s) {
   if (ioa_socket_tobeclosed(s)) {
     ++deferred_closes;
@@ -315,6 +338,9 @@ void setUp(void) {
   memset(&test_nbh, 0, sizeof(test_nbh));
   memset(&response_nbh, 0, sizeof(response_nbh));
   memset(last_log, 0, sizeof(last_log));
+  timer_deletes = timer_sets = 0;
+  timer_create_fails = false;
+  timer_interval = 0;
   engine_blacklist = NULL;
   on_blacklist_unlock = NULL;
   memset(last_realm_lookup, 0, sizeof(last_realm_lookup));
@@ -1534,6 +1560,37 @@ static void test_udp_pending_timeout_is_bounded(void) {
   TEST_ASSERT_EQUAL_INT(3, udp_pending_timeout(3));
 }
 
+static void test_failed_watchdog_replacement_preserves_previous_timer(void) {
+  prepare_unallocated_udp_session();
+  bool stun_only = false;
+  server.stun_only = &stun_only;
+  int previous_token = 0;
+  ss.to_be_allocated_timeout_ev = &previous_token;
+  timer_create_fails = true;
+
+  turn_session_refresh_to_be_allocated_timeout(&ss);
+
+  TEST_ASSERT_EQUAL_UINT(1, timer_sets);
+  TEST_ASSERT_EQUAL_INT(TURN_MAX_ALLOCATE_TIMEOUT, timer_interval);
+  TEST_ASSERT_EQUAL_UINT(0, timer_deletes);
+  TEST_ASSERT_EQUAL_PTR(&previous_token, ss.to_be_allocated_timeout_ev);
+  ss.to_be_allocated_timeout_ev = NULL;
+}
+
+static void test_established_allocation_ignores_temporary_watchdog(void) {
+  ss.to_be_allocated_timeout_ev = &timer_token;
+  ss.alloc.relay_sessions[ALLOC_INDEX(AF_INET)].lifetime_ev = &timer_token;
+
+  client_to_be_allocated_timeout_handler(NULL, &ss);
+
+  TEST_ASSERT_FALSE(ss.to_be_closed);
+  TEST_ASSERT_FALSE(client_socket_v4.tobeclosed);
+  TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
+  TEST_ASSERT_EQUAL_UINT(0, timer_deletes);
+  ss.to_be_allocated_timeout_ev = NULL;
+  ss.alloc.relay_sessions[ALLOC_INDEX(AF_INET)].lifetime_ev = NULL;
+}
+
 static void test_long_term_udp_without_continuation_is_reaped(void) {
   prepare_unallocated_udp_session();
   server.ct = TURN_CREDENTIALS_LONG_TERM;
@@ -1640,6 +1697,44 @@ static void test_udp_auth_lookup_retained_until_completion(void) {
   TEST_ASSERT_EQUAL_INT(1, sent_capture.calls);
   TEST_ASSERT_EQUAL_UINT(1, deferred_closes);
   TEST_ASSERT_NULL(input.nbh);
+  ur_map_free(&server.sessions_map);
+}
+
+static void test_late_auth_callback_releases_saved_packet(void) {
+  prepare_unallocated_udp_session();
+  server.sessions_map = ur_map_create();
+  test_buffer request = {0};
+  request.len = 32;
+  ioa_net_data input = {.nbh = &request};
+  password_t password = {0};
+
+  /* The watchdog has already removed this session from the map. */
+  resume_processing_after_username_check(1, TURN_KEY_LOOKUP_OK, 0, 0, session_key, password, &server, 42, &input,
+                                         (uint8_t *)SESSION_REALM);
+
+  TEST_ASSERT_NULL(input.nbh);
+  TEST_ASSERT_EQUAL_size_t(0, request.len);
+  TEST_ASSERT_EQUAL_INT(0, sent_capture.calls);
+  ur_map_free(&server.sessions_map);
+}
+
+static void test_disconnected_auth_callback_releases_saved_packet(void) {
+  prepare_unallocated_udp_session();
+  server.sessions_map = ur_map_create();
+  ss.id = 42;
+  ur_map_put(server.sessions_map, ss.id, (ur_map_value_type)&ss);
+  ss.client_socket = NULL;
+  test_buffer request = {0};
+  request.len = 32;
+  ioa_net_data input = {.nbh = &request};
+  password_t password = {0};
+
+  resume_processing_after_username_check(1, TURN_KEY_LOOKUP_OK, 0, 0, session_key, password, &server, ss.id, &input,
+                                         (uint8_t *)SESSION_REALM);
+
+  TEST_ASSERT_NULL(input.nbh);
+  TEST_ASSERT_EQUAL_size_t(0, request.len);
+  TEST_ASSERT_EQUAL_INT(0, sent_capture.calls);
   ur_map_free(&server.sessions_map);
 }
 
@@ -1831,12 +1926,16 @@ int main(void) {
   RUN_TEST(test_write_client_connection_counts_sent_bytes);
   RUN_TEST(test_noauth_udp_without_allocation_is_reaped);
   RUN_TEST(test_udp_pending_timeout_is_bounded);
+  RUN_TEST(test_failed_watchdog_replacement_preserves_previous_timer);
+  RUN_TEST(test_established_allocation_ignores_temporary_watchdog);
   RUN_TEST(test_long_term_udp_without_continuation_is_reaped);
   RUN_TEST(test_udp_ignored_binding_leaves_no_session);
   RUN_TEST(test_udp_binding_success_releases_temporary_state);
   RUN_TEST(test_udp_stateful_challenge_survives);
   RUN_TEST(test_udp_stateless_challenge_is_reaped_after_send);
   RUN_TEST(test_udp_auth_lookup_retained_until_completion);
+  RUN_TEST(test_late_auth_callback_releases_saved_packet);
+  RUN_TEST(test_disconnected_auth_callback_releases_saved_packet);
   RUN_TEST(test_noauth_udp_with_valid_allocation_is_not_reaped);
   RUN_TEST(test_mobility_resume_udp_without_allocation_is_not_reaped);
   RUN_TEST(test_noauth_tcp_without_allocation_is_not_reaped);

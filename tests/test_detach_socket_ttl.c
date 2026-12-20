@@ -46,14 +46,14 @@ static void make_loopback_pair(ioa_addr *local, ioa_addr *remote, evutil_socket_
 
   socklen_t slen = sizeof(sa);
   TEST_ASSERT_EQUAL_INT(0, getsockname(fd, (struct sockaddr *)&sa, &slen));
-  addr_cpy(local, (const ioa_addr *)&sa);
+  local->s4 = sa;
 
   /* Distinct remote so addr_connect in detach has somewhere to go. */
   memset(&sa, 0, sizeof(sa));
   sa.sin_family = AF_INET;
   sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   sa.sin_port = htons(9); /* discard */
-  addr_cpy(remote, (const ioa_addr *)&sa);
+  remote->s4 = sa;
 
   *fd_out = fd;
 }
@@ -163,12 +163,16 @@ static void test_shared_relay_survives_peer_send_error_and_close_check(void) {
   e->mp_sock_v4 = relay;
   e->mp_enabled = 1;
 
-  addr_set_port(&peer, 0);
+  /* A port-zero UDP send is accepted on some kernels. Force the failure
+   * without depending on platform-specific destination validation. */
+  const evutil_socket_t valid_fd = relay->fd;
+  relay->fd = -1;
   ioa_network_buffer_handle nbh = ioa_network_buffer_allocate(e);
   TEST_ASSERT_NOT_NULL(nbh);
   ioa_network_buffer_data(nbh)[0] = 42;
   ioa_network_buffer_set_size(nbh, 1);
   TEST_ASSERT_TRUE(send_data_from_ioa_socket_nbh(relay, &peer, nbh, TTL_IGNORE, TOS_IGNORE, NULL) < 0);
+  relay->fd = valid_fd;
   TEST_ASSERT_FALSE(ioa_socket_tobeclosed(relay));
 
   /* The close check must also guard against a flag set by another path. */

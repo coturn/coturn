@@ -35,8 +35,8 @@ cleanup() {
 trap cleanup EXIT
 
 # Detect cmake build and adjust path.
-BINDIR="../bin"
-if [ ! -f $BINDIR/turnserver ]; then
+BINDIR="${BINDIR:-../bin}"
+if [ ! -f "$BINDIR/turnserver" ]; then
     BINDIR="../build/bin"
 fi
 

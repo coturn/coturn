@@ -3715,10 +3715,11 @@ static void resume_processing_after_username_check(int success, turn_key_lookup_
 
       finish_client_input(ss);
       close_ioa_socket_after_processing_if_necessary(ss->client_socket);
-
-      ioa_network_buffer_delete(server->e, in_buffer->nbh);
-      in_buffer->nbh = NULL;
     }
+    /* The lookup owns the saved packet even if its session timed out while
+     * authentication was in flight. */
+    ioa_network_buffer_delete(server->e, in_buffer->nbh);
+    in_buffer->nbh = NULL;
   }
 }
 
