@@ -1965,6 +1965,95 @@ static void test_delayed_udp_allocate_restores_watchdog_and_releases_slot(void) 
   ur_map_free(&server.sessions_map);
 }
 
+/* The event loop serializes two callbacks due at the same instant. If auth is
+ * dispatched first, it must replace the temporary watchdog before it fires. */
+static void test_auth_callback_at_deadline_wins_before_timeout(void) {
+  begin_origin_allocate();
+  finish_origin_allocate();
+  ss.hmackey_set = 0;
+  server.sessions_map = ur_map_create();
+  put_session_into_map(&ss);
+  server.userkeycb = postpone_user_lookup;
+  server.chquotacb = charge_quota;
+  server.raqcb = release_quota;
+  charges = releases = lookups = 0;
+  int temporary_watchdog = 0;
+  ss.to_be_allocated_timeout_ev = &temporary_watchdog;
+  client_socket_v4.udp_pending_slot = turn_udp_pending_reserve(get_remote_addr_from_ioa_socket(ss.client_socket), 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, client_socket_v4.udp_pending_slot);
+  test_buffer request = test_nbh;
+  ioa_net_data input = {.nbh = &request};
+
+  client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
+  TEST_ASSERT_TRUE(ss.udp_auth_pending);
+  TEST_ASSERT_EQUAL_UINT(1, lookups);
+  TEST_ASSERT_EQUAL_PTR(&temporary_watchdog, ss.to_be_allocated_timeout_ev);
+  TEST_ASSERT_EQUAL_UINT32(1, turn_udp_pending_count());
+
+  password_t password = {0};
+  TEST_ASSERT_NOT_NULL(pending_resume);
+  pending_resume(1, TURN_KEY_LOOKUP_OK, 0, 0, session_key, password, &server, pending_id, &input,
+                 (uint8_t *)SESSION_REALM);
+
+  TEST_ASSERT_NULL(input.nbh);
+  TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
+  TEST_ASSERT_TRUE(stun_is_success_response_str(sent_capture.payload, sent_capture.len));
+  TEST_ASSERT_EQUAL_INT(1, sent_capture.calls);
+  TEST_ASSERT_EQUAL_UINT(1, timer_deletes);
+  TEST_ASSERT_EQUAL_PTR(&timer_token, ss.to_be_allocated_timeout_ev);
+  TEST_ASSERT_EQUAL_INT(TURN_MAX_ALLOCATE_TIMEOUT, watchdog_interval);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  TEST_ASSERT_EQUAL_UINT32(0, client_socket_v4.udp_pending_slot);
+  TEST_ASSERT_EQUAL_UINT(1, charges);
+  TEST_ASSERT_FALSE(ss.to_be_closed);
+
+  quota_release(&ss);
+  ss.to_be_allocated_timeout_ev = NULL;
+  ur_map_free(&server.sessions_map);
+}
+
+/* If the watchdog is dispatched first at the same deadline, the queued auth
+ * result must find no session and release its saved request exactly once. */
+static void test_auth_callback_at_deadline_loses_to_timeout(void) {
+  ioa_socket client = {0};
+  client.family = AF_INET;
+  client.st = UDP_SOCKET;
+  mobility_detached = &client;
+  bool disabled = false;
+  server.mobility = &disabled;
+  server.sessions_map = ur_map_create();
+  ioa_addr source;
+  make_addr(&source, "192.0.2.47", 3000);
+  client.udp_pending_slot = turn_udp_pending_reserve(&source, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, client.udp_pending_slot);
+  ts_ur_super_session *pending = create_new_ss(&server);
+  const uint64_t id = pending->id;
+  pending->client_socket = &client;
+  pending->udp_auth_pending = true;
+  pending->to_be_allocated_timeout_ev = &timer_token;
+  test_buffer saved_request = {0};
+  saved_request.len = 32;
+  ioa_net_data input = {.nbh = &saved_request};
+  password_t password = {0};
+
+  client_to_be_allocated_timeout_handler(NULL, pending);
+  TEST_ASSERT_FALSE(ur_map_get(server.sessions_map, id, NULL));
+  TEST_ASSERT_EQUAL_UINT(1, mobility_detached_closes);
+  TEST_ASSERT_EQUAL_UINT(1, timer_deletes);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+
+  resume_processing_after_username_check(1, TURN_KEY_LOOKUP_OK, 0, 0, session_key, password, &server, id, &input,
+                                         (uint8_t *)SESSION_REALM);
+  TEST_ASSERT_NULL(input.nbh);
+  TEST_ASSERT_EQUAL_size_t(0, saved_request.len);
+  TEST_ASSERT_EQUAL_INT(0, sent_capture.calls);
+  TEST_ASSERT_EQUAL_UINT(1, mobility_detached_closes);
+  TEST_ASSERT_EQUAL_UINT(1, timer_deletes);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  ur_map_free(&server.sessions_map);
+  mobility_detached = NULL;
+}
+
 static void test_late_auth_callback_releases_saved_packet(void) {
   prepare_unallocated_udp_session();
   server.sessions_map = ur_map_create();
@@ -2344,6 +2433,8 @@ int main(void) {
   RUN_TEST(test_udp_auth_lookup_retained_until_completion);
   RUN_TEST(test_failed_async_auth_releases_pending_reservation);
   RUN_TEST(test_delayed_udp_allocate_restores_watchdog_and_releases_slot);
+  RUN_TEST(test_auth_callback_at_deadline_wins_before_timeout);
+  RUN_TEST(test_auth_callback_at_deadline_loses_to_timeout);
   RUN_TEST(test_late_auth_callback_releases_saved_packet);
   RUN_TEST(test_disconnected_auth_callback_releases_saved_packet);
   RUN_TEST(test_noauth_udp_with_valid_allocation_is_not_reaped);
