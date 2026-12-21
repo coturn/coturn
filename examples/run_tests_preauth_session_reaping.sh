@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# GHSA-2cr7-hh33-v37g: synchronous pre-auth replies must not retain sessions.
+# GHSA-2cr7-hh33-v37g and GHSA-g6jp-966g-rpmf: pre-auth replies must not retain sessions.
 set -eu
 BINDIR="../bin"
 if [ ! -f "$BINDIR/turnserver" ]; then

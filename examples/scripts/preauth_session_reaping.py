@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression for GHSA-2cr7-hh33-v37g: synchronous replies must release UDP admission."""
+"""Regression for unauthenticated UDP replies that once retained full sessions."""
 
 import argparse
 import os
@@ -65,7 +65,7 @@ def expect_repeated(packet, expected_code):
             client.close()
 
 
-def start_server(binary, log, alternate=False):
+def start_server(binary, log, alternate=False, secure_stun=False):
     log.seek(0)
     log.truncate(0)
     command = [
@@ -85,6 +85,8 @@ def start_server(binary, log, alternate=False):
     ]
     if alternate:
         command.append("--alternate-server=127.0.0.2:3700")
+    if secure_stun:
+        command.append("--secure-stun")
     process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(100):
         if process.poll() is not None:
@@ -130,6 +132,31 @@ def run(binary, log):
         finally:
             for client in clients:
                 client.close()
+
+        clients = socket_pair()
+        try:
+            for client in clients:
+                _, code, challenge = exchange(client, request(0x0003, [(REQUESTED_TRANSPORT, b"\x11\0\0\0")]))
+                if code != 401 or NONCE not in challenge or REALM not in challenge:
+                    raise AssertionError("missing stateless challenge")
+                packet = request(0x0003, [(REQUESTED_TRANSPORT, b"\x11\0\0\0"),
+                                          (USERNAME, b"A" * 509), (REALM, challenge[REALM]),
+                                          (NONCE, challenge[NONCE]), (MESSAGE_INTEGRITY, b"\0" * 20)])
+                _, code, _ = exchange(client, packet)
+                if code != 400:
+                    raise AssertionError(f"oversized USERNAME expected 400, got {code}")
+            print("OK: oversized USERNAME releases admission after 400")
+        finally:
+            for client in clients:
+                client.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+    server = start_server(binary, log, secure_stun=True)
+    try:
+        expect_repeated(request(0x0001, [(MESSAGE_INTEGRITY, b"\0" * 20)]), 400)
+        print("OK: secure-stun Binding without REALM releases admission after 400")
     finally:
         server.terminate()
         server.wait(timeout=5)
