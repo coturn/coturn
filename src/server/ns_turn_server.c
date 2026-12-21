@@ -5022,7 +5022,10 @@ static void client_ss_allocation_timeout_handler(ioa_engine_handle e, void *arg)
   }
 
   if (!get_relay_socket(a, AF_INET) && !get_relay_socket(a, AF_INET6)) {
-    shutdown_client_connection(server, ss, 0, "allocation timeout");
+    /* The relay is gone: this is final allocation expiry, even for a mobile
+     * session. A first-stage mobility close would retain a dead allocation
+     * and leave its pending transition socket alive. */
+    shutdown_client_connection(server, ss, 1, "allocation timeout");
   }
 
   FUNCEND;

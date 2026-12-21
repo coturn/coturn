@@ -1105,8 +1105,8 @@ static int handle_udp_packet(dtls_listener_relay_server_type *server, struct mes
         char rsaddr[MAX_IOA_ADDR_STRING];
         addr_to_string(get_local_addr_from_ioa_socket(s), saddr);
         addr_to_string(get_remote_addr_from_ioa_socket(s), rsaddr);
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: New UDP endpoint: local addr %s, remote addr %s\n", __FUNCTION__,
-                      (char *)saddr, (char *)rsaddr);
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: New UDP endpoint: local addr %s, remote addr %s, worker %u\n",
+                      __FUNCTION__, (char *)saddr, (char *)rsaddr, (unsigned)ts->id);
       }
       s->e = ioa_eng;
       set_ioa_socket_buf_size(s, ts->sock_buf_size);

@@ -110,22 +110,41 @@ void ioa_network_buffer_delete(ioa_engine_handle e, ioa_network_buffer_handle nb
  * Relay socket                                                      *
  * ---------------------------------------------------------------- */
 
-typedef struct {
-  int family;
-  SOCKET_TYPE type;
-  bool tobeclosed;
-} test_socket;
+/* Allocation promotion accesses udp_pending_slot directly on the client. */
+static ioa_socket relay_socket_v4, client_socket_v4;
+static ioa_socket_handle mobility_detached;
+static bool mobility_register_fails;
+static unsigned mobility_detached_closes;
+static ts_ur_super_session *mobility_attached;
 
-static test_socket relay_socket_v4 = {.family = AF_INET, .type = UDP_SOCKET, .tobeclosed = false};
-static test_socket client_socket_v4 = {.family = AF_INET, .type = UDP_SOCKET, .tobeclosed = false};
+int get_ioa_socket_address_family(const ioa_socket_handle s) { return s->family; }
 
-int get_ioa_socket_address_family(const ioa_socket_handle s) { return ((const test_socket *)s)->family; }
+SOCKET_TYPE get_ioa_socket_type(const ioa_socket_handle s) { return s->st; }
 
-SOCKET_TYPE get_ioa_socket_type(const ioa_socket_handle s) { return ((const test_socket *)s)->type; }
+int ioa_socket_tobeclosed(const ioa_socket_handle s) { return s->tobeclosed; }
 
-int ioa_socket_tobeclosed(const ioa_socket_handle s) { return ((const test_socket *)s)->tobeclosed ? 1 : 0; }
+void set_ioa_socket_tobeclosed(ioa_socket_handle s) { s->tobeclosed = 1; }
 
-void set_ioa_socket_tobeclosed(ioa_socket_handle s) { ((test_socket *)s)->tobeclosed = true; }
+ioa_socket_handle detach_ioa_socket(ioa_socket_handle s) {
+  UNUSED_ARG(s);
+  return mobility_detached;
+}
+
+int register_callback_on_ioa_socket(ioa_engine_handle e, ioa_socket_handle s, int event_type, ioa_net_event_handler cb,
+                                    void *ctx, int clean_preexisting) {
+  UNUSED_ARG(e);
+  UNUSED_ARG(event_type);
+  UNUSED_ARG(cb);
+  UNUSED_ARG(ctx);
+  UNUSED_ARG(clean_preexisting);
+  if (s == &relay_socket_v4) return 0;
+  return s == mobility_detached && !mobility_register_fails ? 0 : -1;
+}
+
+void set_ioa_socket_session(ioa_socket_handle s, ts_ur_super_session *session) {
+  s->session = session;
+  if (s == mobility_detached) mobility_attached = session;
+}
 
 SOCKET_APP_TYPE get_ioa_socket_app_type(ioa_socket_handle s) {
   UNUSED_ARG(s);
@@ -153,22 +172,29 @@ void stun_report_binding(void *session, STUN_PROMETHEUS_METRIC_TYPE type) {
 
 /* A fixture session lives on the stack. Observe the close without freeing it. */
 static unsigned deferred_closes;
+static ts_ur_super_session ss;
 static unsigned timer_deletes;
 static unsigned timer_sets;
+static unsigned watchdog_sets;
 static bool timer_create_fails;
 static int timer_interval;
+static int watchdog_interval;
 static int timer_token;
+static get_username_resume_cb pending_resume;
+static uint64_t pending_id;
 
 ioa_timer_handle set_ioa_timer(ioa_engine_handle e, int secs, int ms, ioa_timer_event_handler cb, void *ctx,
                                int persist, const char *txt) {
   UNUSED_ARG(e);
   UNUSED_ARG(ms);
-  UNUSED_ARG(cb);
-  UNUSED_ARG(ctx);
   UNUSED_ARG(persist);
   UNUSED_ARG(txt);
   ++timer_sets;
   timer_interval = secs;
+  if (cb == client_to_be_allocated_timeout_handler && ctx == &ss) {
+    ++watchdog_sets;
+    watchdog_interval = secs;
+  }
   return timer_create_fails ? NULL : &timer_token;
 }
 
@@ -179,6 +205,7 @@ void delete_ioa_timer(ioa_timer_handle th) {
 void close_ioa_socket_after_processing_if_necessary(ioa_socket_handle s) {
   if (ioa_socket_tobeclosed(s)) {
     ++deferred_closes;
+    if (s == mobility_detached) close_ioa_socket(s);
   }
 }
 
@@ -240,7 +267,12 @@ void clear_ioa_socket_session_if(ioa_socket_handle s, void *ss_arg) {
   UNUSED_ARG(ss_arg);
 }
 
-void close_ioa_socket(ioa_socket_handle s) { UNUSED_ARG(s); }
+void close_ioa_socket(ioa_socket_handle s) {
+  if (s == mobility_detached) {
+    ++mobility_detached_closes;
+    turn_udp_pending_release(&s->udp_pending_slot);
+  }
+}
 
 /* is_multiplex_peer_udp_relay() short-circuits on !server->multiplex_peer_mode,
  * so this is only reached if a test opts into multiplex-peer mode. */
@@ -295,12 +327,16 @@ void get_realm_options_by_name(char *realm, realm_options_t *ro) {
   snprintf(ro->name, sizeof(ro->name), "%s", realm);
 }
 
+void get_default_realm_options(realm_options_t *ro) {
+  memset(ro, 0, sizeof(*ro));
+  snprintf(ro->name, sizeof(ro->name), "%s", "north.gov");
+}
+
 /* ---------------------------------------------------------------- *
  * Fixture                                                           *
  * ---------------------------------------------------------------- */
 
 static turn_turnserver server;
-static ts_ur_super_session ss;
 
 /* Response buffer for the handlers that build one. Separate from test_nbh so a
  * test can inspect request and response independently. */
@@ -339,17 +375,27 @@ void setUp(void) {
   memset(&response_nbh, 0, sizeof(response_nbh));
   memset(last_log, 0, sizeof(last_log));
   timer_deletes = timer_sets = 0;
+  watchdog_sets = 0;
   timer_create_fails = false;
   timer_interval = 0;
+  watchdog_interval = 0;
+  pending_resume = NULL;
+  pending_id = 0;
+  mobility_detached = NULL;
+  mobility_register_fails = false;
+  mobility_detached_closes = 0;
+  mobility_attached = NULL;
   engine_blacklist = NULL;
   on_blacklist_unlock = NULL;
   memset(last_realm_lookup, 0, sizeof(last_realm_lookup));
 
+  memset(&relay_socket_v4, 0, sizeof(relay_socket_v4));
+  memset(&client_socket_v4, 0, sizeof(client_socket_v4));
   relay_socket_v4.family = AF_INET;
-  relay_socket_v4.type = UDP_SOCKET;
+  relay_socket_v4.st = UDP_SOCKET;
   relay_socket_v4.tobeclosed = false;
   client_socket_v4.family = AF_INET;
-  client_socket_v4.type = UDP_SOCKET;
+  client_socket_v4.st = UDP_SOCKET;
   client_socket_v4.tobeclosed = false;
 
   server.dont_fragment = DONT_FRAGMENT_UNSUPPORTED;
@@ -1270,7 +1316,7 @@ static uint8_t *lookup_changed_origin_credentials(turnserver_id id, turn_credent
 
 static void test_allocate_changed_origin_reloads_credentials_in_selected_realm(void) {
   begin_origin_allocate();
-  client_socket_v4.type = TCP_SOCKET;
+  client_socket_v4.st = TCP_SOCKET;
   memset(ss.pwd, 'x', sizeof(ss.pwd));
   TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN,
                                      (const uint8_t *)OTHER_MAPPED_ORIGIN, sizeof(OTHER_MAPPED_ORIGIN) - 1));
@@ -1541,7 +1587,7 @@ static void prepare_unallocated_udp_session(void) {
   ss.to_be_closed = false;
   ss.mobile_resume_target = 0;
   server.ct = TURN_CREDENTIALS_NONE;
-  client_socket_v4.type = UDP_SOCKET;
+  client_socket_v4.st = UDP_SOCKET;
   client_socket_v4.tobeclosed = false;
   ss.client_socket = (ioa_socket_handle)&client_socket_v4;
 }
@@ -1560,6 +1606,81 @@ static void test_udp_pending_timeout_is_bounded(void) {
   TEST_ASSERT_EQUAL_INT(3, udp_pending_timeout(3));
 }
 
+static void check_udp_session_setup_failure(bool callback_fails, bool timer_fails, bool buffer_missing) {
+  ioa_socket client = {0};
+  client.family = AF_INET;
+  client.st = UDP_SOCKET;
+  mobility_detached = &client;
+  mobility_register_fails = callback_fails;
+  timer_create_fails = timer_fails;
+  bool disabled = false;
+  server.mobility = &disabled;
+  server.stun_only = &disabled;
+  server.sessions_map = ur_map_create();
+  ioa_addr source;
+  make_addr(&source, "192.0.2.44", 3000);
+  client.udp_pending_slot = turn_udp_pending_reserve(&source, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, client.udp_pending_slot);
+  struct socket_message sm = {0};
+  sm.s = &client;
+  sm.nd.nbh = buffer_missing ? NULL : &test_nbh;
+
+  TEST_ASSERT_EQUAL_INT(0, open_client_connection_session(&server, &sm));
+  TEST_ASSERT_NULL(sm.s);
+  TEST_ASSERT_EQUAL_UINT(1, mobility_detached_closes);
+  TEST_ASSERT_EQUAL_UINT32(0, client.udp_pending_slot);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  TEST_ASSERT_FALSE(ur_map_get(server.sessions_map, 1, NULL));
+
+  uint32_t recovered = turn_udp_pending_reserve(&source, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered);
+  turn_udp_pending_release(&recovered);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  ur_map_free(&server.sessions_map);
+  mobility_detached = NULL;
+}
+
+static void test_failed_client_callback_registration_releases_reservation(void) {
+  check_udp_session_setup_failure(true, false, false);
+}
+
+static void test_failed_client_timer_registration_releases_reservation(void) {
+  check_udp_session_setup_failure(false, true, false);
+}
+
+static void test_missing_initial_udp_buffer_releases_reservation(void) {
+  check_udp_session_setup_failure(false, false, true);
+}
+
+static void test_pending_auth_timeout_releases_reservation(void) {
+  ioa_socket client = {0};
+  client.family = AF_INET;
+  client.st = UDP_SOCKET;
+  mobility_detached = &client;
+  bool disabled = false;
+  server.mobility = &disabled;
+  server.sessions_map = ur_map_create();
+  ioa_addr source;
+  make_addr(&source, "192.0.2.45", 3000);
+  client.udp_pending_slot = turn_udp_pending_reserve(&source, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, client.udp_pending_slot);
+  ts_ur_super_session *pending = create_new_ss(&server);
+  pending->client_socket = &client;
+  pending->udp_auth_pending = true;
+  pending->to_be_allocated_timeout_ev = &timer_token;
+
+  client_to_be_allocated_timeout_handler(NULL, pending);
+
+  TEST_ASSERT_EQUAL_UINT(1, mobility_detached_closes);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  TEST_ASSERT_FALSE(ur_map_get(server.sessions_map, 1, NULL));
+  uint32_t recovered = turn_udp_pending_reserve(&source, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered);
+  turn_udp_pending_release(&recovered);
+  ur_map_free(&server.sessions_map);
+  mobility_detached = NULL;
+}
+
 static void test_failed_watchdog_replacement_preserves_previous_timer(void) {
   prepare_unallocated_udp_session();
   bool stun_only = false;
@@ -1570,8 +1691,8 @@ static void test_failed_watchdog_replacement_preserves_previous_timer(void) {
 
   turn_session_refresh_to_be_allocated_timeout(&ss);
 
-  TEST_ASSERT_EQUAL_UINT(1, timer_sets);
-  TEST_ASSERT_EQUAL_INT(TURN_MAX_ALLOCATE_TIMEOUT, timer_interval);
+  TEST_ASSERT_EQUAL_UINT(1, watchdog_sets);
+  TEST_ASSERT_EQUAL_INT(TURN_MAX_ALLOCATE_TIMEOUT, watchdog_interval);
   TEST_ASSERT_EQUAL_UINT(0, timer_deletes);
   TEST_ASSERT_EQUAL_PTR(&previous_token, ss.to_be_allocated_timeout_ev);
   ss.to_be_allocated_timeout_ev = NULL;
@@ -1652,6 +1773,34 @@ static void test_udp_stateful_challenge_survives(void) { check_udp_challenge(fal
 
 static void test_udp_stateless_challenge_is_reaped_after_send(void) { check_udp_challenge(true); }
 
+int create_relay_ioa_sockets(ioa_engine_handle e, ioa_socket_handle client_s, int address_family, uint8_t transport,
+                             int even_port, ioa_socket_handle *rtp_s, ioa_socket_handle *rtcp_s,
+                             uint64_t *out_reservation_token, int *err_code, const uint8_t **reason, accept_cb acb,
+                             void *acbarg, bool multiplex_peer_mode) {
+  UNUSED_ARG(e);
+  UNUSED_ARG(even_port);
+  UNUSED_ARG(rtcp_s);
+  UNUSED_ARG(out_reservation_token);
+  UNUSED_ARG(err_code);
+  UNUSED_ARG(reason);
+  UNUSED_ARG(acb);
+  if (client_s != ss.client_socket || acbarg != &ss || multiplex_peer_mode || transport != IPPROTO_UDP ||
+      address_family != STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV4) return -1;
+  *rtp_s = &relay_socket_v4;
+  return 0;
+}
+
+int set_ioa_socket_buf_size(ioa_socket_handle s, int sz) {
+  UNUSED_ARG(sz);
+  return s == &relay_socket_v4 ? 0 : -1;
+}
+
+void turn_report_allocation_set(void *a, turn_time_t lifetime, int refresh) {
+  TEST_ASSERT_EQUAL_PTR(&ss.alloc, a);
+  TEST_ASSERT_TRUE(lifetime > 0);
+  TEST_ASSERT_FALSE(refresh);
+}
+
 static unsigned lookups;
 static uint8_t *postpone_user_lookup(turnserver_id id, turn_credential_type ct, int in_oauth, int *out_oauth,
                                      uint8_t *username, uint8_t *realm, get_username_resume_cb resume,
@@ -1665,6 +1814,8 @@ static uint8_t *postpone_user_lookup(turnserver_id id, turn_credential_type ct, 
   UNUSED_ARG(input);
   TEST_ASSERT_TRUE(resume == resume_processing_after_username_check);
   TEST_ASSERT_EQUAL_UINT64(ss.id, ctxkey);
+  pending_resume = resume;
+  pending_id = ctxkey;
   ++lookups;
   *postpone_reply = 1;
   return NULL;
@@ -1697,6 +1848,120 @@ static void test_udp_auth_lookup_retained_until_completion(void) {
   TEST_ASSERT_EQUAL_INT(1, sent_capture.calls);
   TEST_ASSERT_EQUAL_UINT(1, deferred_closes);
   TEST_ASSERT_NULL(input.nbh);
+  ur_map_free(&server.sessions_map);
+}
+
+static void test_failed_async_auth_releases_pending_reservation(void) {
+  begin_origin_allocate();
+  finish_origin_allocate();
+  ss.hmackey_set = 0;
+  server.sessions_map = ur_map_create();
+  put_session_into_map(&ss);
+  server.userkeycb = postpone_user_lookup;
+  bool stateless = true;
+  const uint8_t key[32] = {1};
+  set_stateless_nonce(&server, &stateless, key, sizeof(key));
+  ioa_socket client = {0};
+  client.family = AF_INET;
+  client.st = UDP_SOCKET;
+  mobility_detached = &client;
+  ss.client_socket = &client;
+  ioa_addr source;
+  make_addr(&source, "192.0.2.46", 3000);
+  client.udp_pending_slot = turn_udp_pending_reserve(&source, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, client.udp_pending_slot);
+  test_buffer request = test_nbh;
+  ioa_net_data input = {.nbh = &request};
+
+  client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
+  TEST_ASSERT_TRUE(ss.udp_auth_pending);
+  password_t password = {0};
+  resume_processing_after_username_check(0, TURN_KEY_LOOKUP_NOT_FOUND, 0, 0, session_key, password, &server,
+                                         ss.id, &input, (uint8_t *)SESSION_REALM);
+
+  TEST_ASSERT_FALSE(ss.udp_auth_pending);
+  TEST_ASSERT_EQUAL_UINT(1, mobility_detached_closes);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  uint32_t recovered = turn_udp_pending_reserve(&source, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered);
+  turn_udp_pending_release(&recovered);
+  ur_map_free(&server.sessions_map);
+  mobility_detached = NULL;
+}
+
+static void test_delayed_udp_allocate_restores_watchdog_and_releases_slot(void) {
+  begin_origin_allocate();
+  ss.nonce[0] = 0;
+  ss.hmackey_set = 0;
+  server.sessions_map = ur_map_create();
+  put_session_into_map(&ss);
+  server.userkeycb = postpone_user_lookup;
+  server.chquotacb = charge_quota;
+  server.raqcb = release_quota;
+  charges = releases = lookups = 0;
+  int old_watchdog_token = 0;
+  ss.to_be_allocated_timeout_ev = &old_watchdog_token;
+  client_socket_v4.udp_pending_slot = turn_udp_pending_reserve(get_remote_addr_from_ioa_socket(ss.client_socket), 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, client_socket_v4.udp_pending_slot);
+  msg_finish();
+
+  test_buffer request = test_nbh;
+  ioa_net_data input = {.nbh = &request};
+  client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
+  TEST_ASSERT_TRUE(ss.udp_challenge_pending);
+  TEST_ASSERT_EQUAL_UINT(0, lookups);
+  TEST_ASSERT_EQUAL_UINT(0, timer_sets);
+  TEST_ASSERT_EQUAL_PTR(&old_watchdog_token, ss.to_be_allocated_timeout_ev);
+
+  msg_begin(STUN_METHOD_ALLOCATE, false);
+  const uint8_t transport[] = {IPPROTO_UDP, 0, 0, 0};
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_REQUESTED_TRANSPORT, transport, 4));
+  TEST_ASSERT_TRUE(stun_attr_add_integrity_by_key_str(test_nbh.buf, &msg_len, (const uint8_t *)SESSION_USER,
+                                                      (const uint8_t *)SESSION_REALM, session_key, ss.nonce,
+                                                      SHATYPE_DEFAULT));
+  msg_finish();
+  const test_buffer retry = test_nbh;
+  request = retry;
+  client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
+  TEST_ASSERT_TRUE(ss.udp_auth_pending);
+  TEST_ASSERT_EQUAL_UINT(1, lookups);
+  TEST_ASSERT_EQUAL_UINT(0, timer_sets);
+  TEST_ASSERT_EQUAL_PTR(&old_watchdog_token, ss.to_be_allocated_timeout_ev);
+  TEST_ASSERT_EQUAL_UINT32(1, turn_udp_pending_count());
+
+  /* A retransmission while lookup is pending cannot extend the deadline. */
+  client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
+  TEST_ASSERT_EQUAL_UINT(1, lookups);
+  TEST_ASSERT_EQUAL_UINT(0, watchdog_sets);
+  TEST_ASSERT_EQUAL_PTR(&old_watchdog_token, ss.to_be_allocated_timeout_ev);
+  TEST_ASSERT_EQUAL_UINT32(1, turn_udp_pending_count());
+
+  password_t password = {0};
+  TEST_ASSERT_NOT_NULL(pending_resume);
+  pending_resume(1, TURN_KEY_LOOKUP_OK, 0, 0, session_key, password, &server, pending_id, &input,
+                 (uint8_t *)SESSION_REALM);
+  TEST_ASSERT_NULL(input.nbh);
+  TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
+  TEST_ASSERT_TRUE(stun_is_success_response_str(sent_capture.payload, sent_capture.len));
+  TEST_ASSERT_EQUAL_UINT(1, watchdog_sets);
+  TEST_ASSERT_EQUAL_INT(TURN_MAX_ALLOCATE_TIMEOUT, watchdog_interval);
+  TEST_ASSERT_EQUAL_PTR(&timer_token, ss.to_be_allocated_timeout_ev);
+  TEST_ASSERT_EQUAL_UINT(1, timer_deletes);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  TEST_ASSERT_EQUAL_UINT32(0, client_socket_v4.udp_pending_slot);
+  TEST_ASSERT_FALSE(ss.udp_auth_pending);
+  TEST_ASSERT_FALSE(ss.udp_challenge_pending);
+  TEST_ASSERT_EQUAL_UINT(1, charges);
+
+  /* Repeating the authenticated Allocate never re-arms the watchdog. */
+  request = retry;
+  input.nbh = &request;
+  client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
+  TEST_ASSERT_EQUAL_UINT(1, watchdog_sets);
+  TEST_ASSERT_EQUAL_UINT(1, lookups);
+  TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
+  quota_release(&ss);
+  ss.to_be_allocated_timeout_ev = NULL;
   ur_map_free(&server.sessions_map);
 }
 
@@ -1813,10 +2078,89 @@ static void test_abandoned_mobility_transition_retries_failed_reap_timer(void) {
   ur_map_free(&server.sessions_map);
 }
 
+static void test_mobility_promotion_releases_pending_reservation(void) {
+  server.sessions_map = ur_map_create();
+  ss.id = 42;
+  ur_map_put(server.sessions_map, ss.id, (ur_map_value_type)&ss);
+  ts_ur_super_session pending = {0};
+  pending.id = 43;
+  pending.server = &server;
+  pending.client_socket = (ioa_socket_handle)&client_socket_v4;
+  pending.mobile_resume_target = ss.id;
+  ss.mobile_pending_resume = pending.id;
+  ioa_socket detached = {0};
+  mobility_detached = &detached;
+  ioa_addr source = {0};
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"192.0.2.1", 5000, &source));
+  detached.udp_pending_slot = turn_udp_pending_reserve(&source, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, detached.udp_pending_slot);
+
+  TEST_ASSERT_EQUAL_PTR(&ss, mobile_complete_transition(&server, &pending));
+  TEST_ASSERT_EQUAL_PTR(&detached, ss.client_socket);
+  TEST_ASSERT_EQUAL_PTR(&ss, mobility_attached);
+  TEST_ASSERT_TRUE(pending.to_be_closed);
+  TEST_ASSERT_EQUAL_UINT64(0, ss.mobile_pending_resume);
+  TEST_ASSERT_EQUAL_UINT32(0, detached.udp_pending_slot);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  TEST_ASSERT_EQUAL_UINT(0, mobility_detached_closes);
+  ss.client_socket = (ioa_socket_handle)&client_socket_v4;
+  ur_map_free(&server.sessions_map);
+}
+
+static void test_mobility_registration_failure_preserves_original_allocation(void) {
+  server.sessions_map = ur_map_create();
+  ss.id = 42;
+  ur_map_put(server.sessions_map, ss.id, (ur_map_value_type)&ss);
+  ts_ur_super_session pending = {0};
+  pending.id = 43;
+  pending.server = &server;
+  pending.client_socket = (ioa_socket_handle)&client_socket_v4;
+  pending.mobile_resume_target = ss.id;
+  ss.mobile_pending_resume = pending.id;
+  ioa_socket detached = {0};
+  mobility_detached = &detached;
+  mobility_register_fails = true;
+  ioa_addr source = {0};
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"192.0.2.1", 5000, &source));
+  detached.udp_pending_slot = turn_udp_pending_reserve(&source, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, detached.udp_pending_slot);
+
+  TEST_ASSERT_NULL(mobile_complete_transition(&server, &pending));
+  TEST_ASSERT_EQUAL_PTR(&client_socket_v4, ss.client_socket);
+  TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
+  TEST_ASSERT_NULL(mobility_attached);
+  TEST_ASSERT_TRUE(pending.to_be_closed);
+  TEST_ASSERT_EQUAL_UINT(1, mobility_detached_closes);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  ur_map_free(&server.sessions_map);
+}
+
+static void test_mobility_detach_failure_preserves_original_allocation(void) {
+  server.sessions_map = ur_map_create();
+  ss.id = 42;
+  ur_map_put(server.sessions_map, ss.id, (ur_map_value_type)&ss);
+  ts_ur_super_session pending = {0};
+  pending.id = 43;
+  pending.server = &server;
+  pending.client_socket = (ioa_socket_handle)&client_socket_v4;
+  pending.mobile_resume_target = ss.id;
+  ss.mobile_pending_resume = pending.id;
+  /* A null detached socket models failure to create the new connected fd. */
+  mobility_detached = NULL;
+
+  TEST_ASSERT_NULL(mobile_complete_transition(&server, &pending));
+  TEST_ASSERT_EQUAL_PTR(&client_socket_v4, ss.client_socket);
+  TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
+  TEST_ASSERT_TRUE(pending.to_be_closed);
+  TEST_ASSERT_EQUAL_UINT64(0, ss.mobile_pending_resume);
+  TEST_ASSERT_NULL(mobility_attached);
+  ur_map_free(&server.sessions_map);
+}
+
 /* TCP relays are outside the UDP session-map flood this advisory covers. */
 static void test_noauth_tcp_without_allocation_is_not_reaped(void) {
   prepare_unallocated_udp_session();
-  client_socket_v4.type = TCP_SOCKET;
+  client_socket_v4.st = TCP_SOCKET;
   TEST_ASSERT_FALSE(should_reap_unallocated_udp(&ss));
 }
 
@@ -1986,6 +2330,10 @@ int main(void) {
   RUN_TEST(test_write_client_connection_counts_sent_bytes);
   RUN_TEST(test_noauth_udp_without_allocation_is_reaped);
   RUN_TEST(test_udp_pending_timeout_is_bounded);
+  RUN_TEST(test_failed_client_callback_registration_releases_reservation);
+  RUN_TEST(test_failed_client_timer_registration_releases_reservation);
+  RUN_TEST(test_missing_initial_udp_buffer_releases_reservation);
+  RUN_TEST(test_pending_auth_timeout_releases_reservation);
   RUN_TEST(test_failed_watchdog_replacement_preserves_previous_timer);
   RUN_TEST(test_established_allocation_ignores_temporary_watchdog);
   RUN_TEST(test_long_term_udp_without_continuation_is_reaped);
@@ -1994,12 +2342,17 @@ int main(void) {
   RUN_TEST(test_udp_stateful_challenge_survives);
   RUN_TEST(test_udp_stateless_challenge_is_reaped_after_send);
   RUN_TEST(test_udp_auth_lookup_retained_until_completion);
+  RUN_TEST(test_failed_async_auth_releases_pending_reservation);
+  RUN_TEST(test_delayed_udp_allocate_restores_watchdog_and_releases_slot);
   RUN_TEST(test_late_auth_callback_releases_saved_packet);
   RUN_TEST(test_disconnected_auth_callback_releases_saved_packet);
   RUN_TEST(test_noauth_udp_with_valid_allocation_is_not_reaped);
   RUN_TEST(test_mobility_resume_udp_without_allocation_is_not_reaped);
   RUN_TEST(test_abandoned_mobility_transition_rearms_pending_reap);
   RUN_TEST(test_abandoned_mobility_transition_retries_failed_reap_timer);
+  RUN_TEST(test_mobility_promotion_releases_pending_reservation);
+  RUN_TEST(test_mobility_registration_failure_preserves_original_allocation);
+  RUN_TEST(test_mobility_detach_failure_preserves_original_allocation);
   RUN_TEST(test_noauth_tcp_without_allocation_is_not_reaped);
   RUN_TEST(test_already_marked_session_is_not_reaped_again);
   RUN_TEST(test_socket_already_closing_is_not_reaped_again);

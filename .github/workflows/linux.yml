@@ -81,6 +81,12 @@ jobs:
         working-directory: examples/
       - run: ./run_tests_mobile.sh
         working-directory: examples/
+      - run: RELAY_THREADS=2 ./run_tests_mobile.sh
+        working-directory: examples/
+      - run: ./run_tests_mobility_cross_thread.sh
+        working-directory: examples/
+      - run: ./run_tests_mobility_original_delete.sh
+        working-directory: examples/
       - run: ./run_tests_prom.sh
         working-directory: examples/
         if: ${{ contains(matrix.os, 'ubuntu') }}

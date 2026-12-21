@@ -190,6 +190,12 @@ static void test_shared_relay_survives_peer_send_error_and_close_check(void) {
 
   e->mp_sock_v4 = NULL;
   close_ioa_socket(relay);
+  /* send_data_from_ioa_socket_nbh() returns buffers to the engine cache.
+   * Drain the fixture's cache before freeing its engine. */
+  while (e->bufs.tsz) {
+    ioa_network_buffer_handle pooled = ioa_network_buffer_allocate(e);
+    ioa_network_buffer_delete(NULL, pooled);
+  }
   free(e);
 }
 
@@ -220,9 +226,47 @@ static void test_detach_moves_pending_udp_slot(void) {
   free(e);
 }
 
+static void test_closing_all_pending_children_restores_every_source_budget(void) {
+  ioa_engine_handle e = make_engine();
+  ioa_socket listener = {.fd = -1};
+  ioa_addr first_source = {0};
+  ioa_addr second_source = {0};
+  first_source.s4.sin_family = AF_INET;
+  first_source.s4.sin_addr.s_addr = htonl(0x7f000001);
+  second_source.s4.sin_family = AF_INET;
+  second_source.s4.sin_addr.s_addr = htonl(0x7f000002);
+
+  ioa_socket_handle first = create_ioa_socket_from_fd(e, -1, &listener, UDP_SOCKET, CLIENT_SOCKET,
+                                                       &first_source, NULL);
+  ioa_socket_handle second = create_ioa_socket_from_fd(e, -1, &listener, UDP_SOCKET, CLIENT_SOCKET,
+                                                        &second_source, NULL);
+  TEST_ASSERT_NOT_NULL(first);
+  TEST_ASSERT_NOT_NULL(second);
+  first->udp_pending_slot = turn_udp_pending_reserve(&first_source, 2, 1);
+  second->udp_pending_slot = turn_udp_pending_reserve(&second_source, 2, 1);
+  TEST_ASSERT_NOT_EQUAL(0, first->udp_pending_slot);
+  TEST_ASSERT_NOT_EQUAL(0, second->udp_pending_slot);
+  TEST_ASSERT_EQUAL_UINT32(2, turn_udp_pending_count());
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_reserve(&first_source, 2, 1));
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_reserve(&second_source, 2, 1));
+
+  close_ioa_socket(first);
+  TEST_ASSERT_EQUAL_UINT32(1, turn_udp_pending_count());
+  uint32_t recovered_first = turn_udp_pending_reserve(&first_source, 2, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered_first);
+  turn_udp_pending_release(&recovered_first);
+  close_ioa_socket(second);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  uint32_t recovered_second = turn_udp_pending_reserve(&second_source, 2, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered_second);
+  turn_udp_pending_release(&recovered_second);
+  free(e);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_detach_moves_pending_udp_slot);
+  RUN_TEST(test_closing_all_pending_children_restores_every_source_budget);
   RUN_TEST(test_detach_new_fd_rejects_stale_child_ttl_tos_cache);
   RUN_TEST(test_detach_same_fd_preserves_ttl_tos_cache);
   RUN_TEST(test_shared_relay_survives_peer_send_error_and_close_check);

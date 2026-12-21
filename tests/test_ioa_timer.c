@@ -61,6 +61,12 @@ static void on_timeout(ioa_engine_handle e, void *ctx) {
   ++*(unsigned int *)ctx;
 }
 
+static void expire_pending_socket(ioa_engine_handle e, void *ctx) {
+  TEST_ASSERT_EQUAL_PTR(engine, e);
+  ++fired;
+  close_ioa_socket((ioa_socket_handle)ctx);
+}
+
 static void test_timer_dispatch_and_cancel(void) {
   timer_event *timer = set_ioa_timer(engine, 15, 0, on_timeout, &fired, 1, "pending UDP");
   TEST_ASSERT_NOT_NULL(timer);
@@ -156,6 +162,26 @@ static void test_failed_replacement_keeps_existing_deadline(void) {
   delete_ioa_timer(original);
 }
 
+static void test_successful_replacement_cancels_old_deadline(void) {
+  timer_event *pending = set_ioa_timer(engine, 15, 0, on_timeout, &fired, 1, "pending UDP");
+  TEST_ASSERT_NOT_NULL(pending);
+  TEST_ASSERT_EQUAL_INT(15, interval.tv_sec);
+  timer_event *normal = set_ioa_timer(engine, 60, 0, on_timeout, &fired, 1, "allocation watchdog");
+  TEST_ASSERT_NOT_NULL(normal);
+  TEST_ASSERT_EQUAL_INT(60, interval.tv_sec);
+
+  event_active(pending->ev, EV_TIMEOUT, 1);
+  delete_ioa_timer(pending);
+  event_base_loop(engine->event_base, EVLOOP_NONBLOCK);
+  TEST_ASSERT_EQUAL_UINT(0, fired);
+  TEST_ASSERT_TRUE(event_pending(normal->ev, EV_TIMEOUT, NULL));
+
+  event_active(normal->ev, EV_TIMEOUT, 1);
+  event_base_loop(engine->event_base, EVLOOP_NONBLOCK);
+  TEST_ASSERT_EQUAL_UINT(1, fired);
+  delete_ioa_timer(normal);
+}
+
 static void test_pending_child_close_and_promotion(void) {
   /* UDP children share a listener descriptor. No I/O is needed here. */
   ioa_socket listener = {.fd = -1};
@@ -181,6 +207,30 @@ static void test_pending_child_close_and_promotion(void) {
   turn_udp_pending_release(&next);
 }
 
+static void test_pending_deadline_releases_socket_reservation(void) {
+  ioa_socket listener = {.fd = -1};
+  ioa_addr remote = {0};
+  remote.s4.sin_family = AF_INET;
+  remote.s4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  ioa_socket_handle child = create_ioa_socket_from_fd(engine, -1, &listener, UDP_SOCKET, CLIENT_SOCKET, &remote, NULL);
+  TEST_ASSERT_NOT_NULL(child);
+  child->udp_pending_slot = turn_udp_pending_reserve(&remote, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, child->udp_pending_slot);
+  TEST_ASSERT_EQUAL_UINT32(1, turn_udp_pending_count());
+
+  timer_event *deadline = set_ioa_timer(engine, 15, 0, expire_pending_socket, child, 0, "pending UDP deadline");
+  TEST_ASSERT_NOT_NULL(deadline);
+  event_active(deadline->ev, EV_TIMEOUT, 1);
+  event_base_loop(engine->event_base, EVLOOP_NONBLOCK);
+  TEST_ASSERT_EQUAL_UINT(1, fired);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  delete_ioa_timer(deadline);
+
+  uint32_t recovered = turn_udp_pending_reserve(&remote, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered);
+  turn_udp_pending_release(&recovered);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_timer_dispatch_and_cancel);
@@ -189,6 +239,8 @@ int main(void) {
   RUN_TEST(test_timer_schedule_failure_frees_event);
   RUN_TEST(test_pending_and_dtls_deadlines_are_independent);
   RUN_TEST(test_failed_replacement_keeps_existing_deadline);
+  RUN_TEST(test_successful_replacement_cancels_old_deadline);
   RUN_TEST(test_pending_child_close_and_promotion);
+  RUN_TEST(test_pending_deadline_releases_socket_reservation);
   return UNITY_END();
 }

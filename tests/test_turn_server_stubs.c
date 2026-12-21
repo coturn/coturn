@@ -32,27 +32,20 @@
   }
 
 /* Socket lifecycle and attributes. */
-LINK_STUB(detach_ioa_socket)
 LINK_STUB(get_ioa_socket_cipher)
 LINK_STUB(get_ioa_socket_session)
 LINK_STUB(get_ioa_socket_ssl_method)
 LINK_STUB(get_local_mtu_ioa_socket)
-LINK_STUB(register_callback_on_ioa_socket)
 LINK_STUB(set_ioa_socket_app_type)
-LINK_STUB(set_ioa_socket_buf_size)
-LINK_STUB(set_ioa_socket_session)
 LINK_STUB(set_ioa_socket_sub_session)
 
 /* Relay allocation and RFC 6062 TCP relays. */
-LINK_STUB(create_relay_ioa_sockets)
 LINK_STUB(ioa_create_connecting_tcp_relay_socket)
 LINK_STUB(set_do_not_use_df)
 
 /* Timers. */
 
 /* Realms, access lists, reporting. */
-LINK_STUB(get_default_realm_options)
-LINK_STUB(turn_report_allocation_set)
 
 /* HTTP(S) side doors on the client listener. */
 LINK_STUB(handle_http_echo)
