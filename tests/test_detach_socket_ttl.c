@@ -211,8 +211,12 @@ static void test_detach_moves_pending_udp_slot(void) {
   TEST_ASSERT_EQUAL_UINT32(0, child->udp_pending_slot);
   close_ioa_socket(child);
   TEST_ASSERT_EQUAL_UINT32(1, turn_udp_pending_count());
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_reserve(&remote, 2, 1));
   close_ioa_socket(detached);
   TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  uint32_t recovered = turn_udp_pending_reserve(&remote, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered);
+  turn_udp_pending_release(&recovered);
   free(e);
 }
 

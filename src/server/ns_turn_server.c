@@ -1826,10 +1826,7 @@ static ts_ur_super_session *mobile_complete_transition(turn_turnserver *server, 
  * allocation on the original/old path and reap the pending session. */
 static void mobile_abort_transition(turn_turnserver *server, ts_ur_super_session *orig_ss) {
   ts_ur_super_session *pending_ss = get_session_from_map(server, orig_ss->mobile_pending_resume);
-  orig_ss->mobile_pending_resume = 0;
-  orig_ss->mobile_transition_deadline = 0;
   if (pending_ss && pending_ss->mobile_resume_target == orig_ss->id) {
-    pending_ss->mobile_resume_target = 0;
     pending_ss->to_be_closed = true;
     /* An abandoned pending client may sit idle forever (it never sends on the new
      * path), and to_be_closed is only observed when a packet next arrives on the
@@ -1837,10 +1834,19 @@ static void mobile_abort_transition(turn_turnserver *server, ts_ur_super_session
      * transition opened, so re-arm it to reap the session from timer context. This
      * only schedules a timer, so it is safe during the map-iterating sweep (the
      * shutdown happens later, from the timer handler, not here). */
-    IOA_EVENT_DEL(pending_ss->to_be_allocated_timeout_ev);
-    pending_ss->to_be_allocated_timeout_ev =
+    ioa_timer_handle reap_timer =
         set_ioa_timer(server->e, 1, 0, client_to_be_allocated_timeout_handler, pending_ss, 0, "mobile_pending_reap");
+    if (!reap_timer) {
+      /* Keep the expired link so the next sweep can retry. Otherwise an idle
+       * pending socket has neither a watchdog nor a reachable transition. */
+      return;
+    }
+    IOA_EVENT_DEL(pending_ss->to_be_allocated_timeout_ev);
+    pending_ss->to_be_allocated_timeout_ev = reap_timer;
+    pending_ss->mobile_resume_target = 0;
   }
+  orig_ss->mobile_pending_resume = 0;
+  orig_ss->mobile_transition_deadline = 0;
 }
 
 static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss, stun_tid *tid, int *resp_constructed,
@@ -4817,9 +4823,15 @@ int shutdown_client_connection(turn_turnserver *server, ts_ur_super_session *ss,
     ss->mobile_resume_target = 0;
   }
   if (ss->mobile_pending_resume) {
-    /* This pending socket has no allocation watchdog. Reap it even when
-     * its original allocation disappears before the next packet. */
-    mobile_abort_transition(server, ss);
+    /* Final teardown is outside the session-map sweep. Close the pending
+     * session now: it has no watchdog, and its original owner is going away. */
+    ts_ur_super_session *pending_ss = get_session_from_map(server, ss->mobile_pending_resume);
+    ss->mobile_pending_resume = 0;
+    ss->mobile_transition_deadline = 0;
+    if (pending_ss && pending_ss->mobile_resume_target == ss->id) {
+      pending_ss->mobile_resume_target = 0;
+      shutdown_client_connection(server, pending_ss, 1, "original allocation closed during mobility transition");
+    }
   }
 
   if (eve(server->verbose)) {

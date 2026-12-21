@@ -1753,6 +1753,66 @@ static void test_mobility_resume_udp_without_allocation_is_not_reaped(void) {
   TEST_ASSERT_FALSE(should_reap_unallocated_udp(&ss));
 }
 
+static void test_abandoned_mobility_transition_rearms_pending_reap(void) {
+  server.sessions_map = ur_map_create();
+  ss.id = 42;
+  ur_map_put(server.sessions_map, ss.id, (ur_map_value_type)&ss);
+  ts_ur_super_session pending = {0};
+  pending.id = 43;
+  pending.server = &server;
+  ur_map_put(server.sessions_map, pending.id, (ur_map_value_type)&pending);
+  ss.mobile_pending_resume = pending.id;
+  ss.mobile_transition_deadline = 100;
+  pending.mobile_resume_target = ss.id;
+
+  mobile_abort_transition(&server, &ss);
+
+  TEST_ASSERT_EQUAL_UINT64(0, ss.mobile_pending_resume);
+  TEST_ASSERT_EQUAL_UINT64(0, ss.mobile_transition_deadline);
+  TEST_ASSERT_EQUAL_UINT64(0, pending.mobile_resume_target);
+  TEST_ASSERT_TRUE(pending.to_be_closed);
+  TEST_ASSERT_EQUAL_UINT(1, timer_sets);
+  TEST_ASSERT_EQUAL_INT(1, timer_interval);
+  TEST_ASSERT_EQUAL_PTR(&timer_token, pending.to_be_allocated_timeout_ev);
+  TEST_ASSERT_FALSE(ss.to_be_closed);
+  TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
+
+  pending.to_be_allocated_timeout_ev = NULL;
+  ur_map_free(&server.sessions_map);
+}
+
+static void test_abandoned_mobility_transition_retries_failed_reap_timer(void) {
+  server.sessions_map = ur_map_create();
+  ss.id = 42;
+  ur_map_put(server.sessions_map, ss.id, (ur_map_value_type)&ss);
+  ts_ur_super_session pending = {0};
+  pending.id = 43;
+  pending.server = &server;
+  ur_map_put(server.sessions_map, pending.id, (ur_map_value_type)&pending);
+  ss.mobile_pending_resume = pending.id;
+  ss.mobile_transition_deadline = 100;
+  pending.mobile_resume_target = ss.id;
+  timer_create_fails = true;
+
+  mobile_abort_transition(&server, &ss);
+
+  TEST_ASSERT_EQUAL_UINT(1, timer_sets);
+  TEST_ASSERT_EQUAL_UINT64(pending.id, ss.mobile_pending_resume);
+  TEST_ASSERT_EQUAL_UINT64(100, ss.mobile_transition_deadline);
+  TEST_ASSERT_EQUAL_UINT64(ss.id, pending.mobile_resume_target);
+  TEST_ASSERT_TRUE(pending.to_be_closed);
+  TEST_ASSERT_NULL(pending.to_be_allocated_timeout_ev);
+
+  timer_create_fails = false;
+  mobile_abort_transition(&server, &ss);
+  TEST_ASSERT_EQUAL_UINT(2, timer_sets);
+  TEST_ASSERT_EQUAL_UINT64(0, ss.mobile_pending_resume);
+  TEST_ASSERT_EQUAL_UINT64(0, pending.mobile_resume_target);
+  TEST_ASSERT_EQUAL_PTR(&timer_token, pending.to_be_allocated_timeout_ev);
+  pending.to_be_allocated_timeout_ev = NULL;
+  ur_map_free(&server.sessions_map);
+}
+
 /* TCP relays are outside the UDP session-map flood this advisory covers. */
 static void test_noauth_tcp_without_allocation_is_not_reaped(void) {
   prepare_unallocated_udp_session();
@@ -1938,6 +1998,8 @@ int main(void) {
   RUN_TEST(test_disconnected_auth_callback_releases_saved_packet);
   RUN_TEST(test_noauth_udp_with_valid_allocation_is_not_reaped);
   RUN_TEST(test_mobility_resume_udp_without_allocation_is_not_reaped);
+  RUN_TEST(test_abandoned_mobility_transition_rearms_pending_reap);
+  RUN_TEST(test_abandoned_mobility_transition_retries_failed_reap_timer);
   RUN_TEST(test_noauth_tcp_without_allocation_is_not_reaped);
   RUN_TEST(test_already_marked_session_is_not_reaped_again);
   RUN_TEST(test_socket_already_closing_is_not_reaped_again);

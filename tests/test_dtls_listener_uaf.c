@@ -38,6 +38,7 @@ turn_params_t turn_params;
 static size_t guard_len;
 static ioa_socket_handle guarded_socket;
 static int session_opened;
+static int fail_child_creation;
 static sigjmp_buf fault_jmp;
 
 static void on_fault(int signo) {
@@ -82,6 +83,9 @@ ioa_socket_handle create_ioa_socket_from_fd(ioa_engine_handle e, ioa_socket_raw 
   (void)sat;
   (void)remote_addr;
   (void)local_addr;
+  if (fail_child_creation) {
+    return NULL;
+  }
   return map_guarded_socket();
 }
 
@@ -132,10 +136,36 @@ void setUp(void) {
   turn_params.udp_pending_session_limit = 1;
   turn_params.udp_pending_session_per_source = 1;
   session_opened = 0;
+  fail_child_creation = 0;
   unmap_guarded_socket();
 }
 
-void tearDown(void) { unmap_guarded_socket(); }
+void tearDown(void) {
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  unmap_guarded_socket();
+}
+
+static void test_child_creation_failure_rolls_back_reservation(void) {
+  static int children_placeholder;
+  dtls_listener_relay_server_type listener = {0};
+  struct message_to_relay sm = {0};
+  ioa_engine eng = {0};
+  turn_turnserver ts = {0};
+  ioa_socket parent = {0};
+  listener.children_ss = (ur_addr_map *)&children_placeholder;
+  sm.m.sm.s = &parent;
+  fail_child_creation = 1;
+
+  TEST_ASSERT_EQUAL_INT(-1, handle_udp_packet(&listener, &sm, &eng, &ts, UDP_PACKET_CLASS_OLD_STUN));
+  TEST_ASSERT_FALSE(session_opened);
+  TEST_ASSERT_NULL(guarded_socket);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+
+  /* The same source can claim its entire per-source allowance again. */
+  uint32_t slot = turn_udp_pending_reserve(&sm.m.sm.nd.src_addr, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, slot);
+  turn_udp_pending_release(&slot);
+}
 
 static void test_new_socket_not_used_after_session_open(void) {
   /* Non-NULL so the path does not allocate a map. Nothing dereferences it:
@@ -192,6 +222,7 @@ static void test_new_socket_not_used_after_session_open(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_child_creation_failure_rolls_back_reservation);
   RUN_TEST(test_new_socket_not_used_after_session_open);
   return UNITY_END();
 }
