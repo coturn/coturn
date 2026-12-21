@@ -3810,8 +3810,8 @@ static void handle_https(ioa_socket_handle s, ioa_network_buffer_handle nbh) {
         if (is_as_ok(s)) {
           set_current_eff_realm_from_request(get_http_header_value(hr, HR_REALM, current_realm()));
 
-          if (!is_superuser() && (get_http_header_value(hr, HR_ADD_ORIGIN, NULL) ||
-                                  get_http_header_value(hr, HR_DELETE_ORIGIN, NULL))) {
+          if (!is_superuser() &&
+              (get_http_header_value(hr, HR_ADD_ORIGIN, NULL) || get_http_header_value(hr, HR_DELETE_ORIGIN, NULL))) {
             https_forbidden(s);
             break;
           }

@@ -905,8 +905,8 @@ static bool can_cancel_session(const ts_ur_super_session *ts, const admin_author
   if (auth->scope == ADMIN_SCOPE_GLOBAL) {
     return true;
   }
-  return auth->scope == ADMIN_SCOPE_REALM && auth->realm[0] && is_allocation_valid(&ts->alloc) &&
-         !ts->to_be_closed && ts->quota.charged && !strcmp(auth->realm, (const char *)ts->quota.realm) &&
+  return auth->scope == ADMIN_SCOPE_REALM && auth->realm[0] && is_allocation_valid(&ts->alloc) && !ts->to_be_closed &&
+         ts->quota.charged && !strcmp(auth->realm, (const char *)ts->quota.realm) &&
          !strcmp(auth->realm, ts->realm_options.name);
 }
 
