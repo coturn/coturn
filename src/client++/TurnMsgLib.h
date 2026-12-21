@@ -38,6 +38,7 @@
 #include "ns_turn_ioaddr.h"
 #include "ns_turn_msg.h"
 
+#include <new>
 #include <string>
 
 namespace turn {
@@ -211,8 +212,11 @@ public:
     }
     _attr_type = (uint16_t)at;
     _sz = sz;
-    _value = (uint8_t *)malloc(_sz);
-    if (ptr) {
+    _value = (uint8_t *)malloc(_sz > 0 ? _sz : 1);
+    if (!_value) {
+      throw std::bad_alloc();
+    }
+    if (ptr && _sz > 0) {
       memcpy(_value, ptr, _sz);
     }
   }
@@ -241,14 +245,18 @@ public:
     if (sz > 0xFFFF) {
       throw WrongStunAttrFormatException();
     }
+    uint8_t *new_value = (uint8_t *)malloc(sz > 0 ? sz : 1);
+    if (!new_value) {
+      throw std::bad_alloc();
+    }
+    if (value && sz > 0) {
+      memcpy(new_value, value, sz);
+    }
     if (_value) {
       free(_value);
     }
     _sz = sz;
-    _value = (uint8_t *)malloc(_sz);
-    if (value) {
-      memcpy(_value, value, _sz);
-    }
+    _value = new_value;
   }
 
   /**
@@ -527,6 +535,9 @@ public:
   StunMsg() {
     _allocated_sz = 0xFFFF;
     _buffer = (uint8_t *)malloc(_allocated_sz);
+    if (!_buffer) {
+      throw std::bad_alloc();
+    }
     _deallocate = true;
     _sz = 0;
     _constructed = 0;

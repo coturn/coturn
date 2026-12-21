@@ -49,6 +49,7 @@
 #include <stdlib.h>  // for free, malloc, calloc, realloc
 #include <string.h>  // for memcpy, strlen, strcmp
 
+#include <openssl/crypto.h>
 #include <openssl/sha.h>
 
 ///////////////////////////////////////////
@@ -107,7 +108,7 @@ static bool oauth_lookup_matches_request(const ts_ur_super_session *ss, const st
                                          ioa_network_buffer_handle nbh) {
   uint8_t hash[SHA256_DIGEST_LENGTH] = {0};
   return ss->oauth_lookup_done && stun_tid_equals(&ss->oauth_lookup_tid, tid) && oauth_token_hash(nbh, hash) &&
-         memcmp(ss->oauth_lookup_token_hash, hash, sizeof(hash)) == 0;
+         CRYPTO_memcmp(ss->oauth_lookup_token_hash, hash, sizeof(hash)) == 0;
 }
 
 /* RFC 8656 Section 3: XOR-RELAYED-ADDRESS carries the relayed transport address,
