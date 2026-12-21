@@ -100,7 +100,9 @@ static void concurrent_case(unsigned workers, uint32_t global_limit, uint32_t so
   if (shared_source) {
     TEST_ASSERT_LESS_OR_EQUAL_UINT32(source_limit, successful);
     uint32_t expected = workers < global_limit ? workers : global_limit;
-    if (expected > source_limit) expected = source_limit;
+    if (expected > source_limit) {
+      expected = source_limit;
+    }
     TEST_ASSERT_EQUAL_UINT32(expected, successful);
   } else if (global_limit <= workers) {
     TEST_ASSERT_EQUAL_UINT32(global_limit, successful);

@@ -4313,8 +4313,8 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
           check_stun_auth(server, ss, &tid, resp_constructed, &err_code, &reason, in_buffer, nbh, method,
                           &message_integrity, &postpone_reply, can_resume);
           if (postpone_reply) {
-            ss->udp_auth_pending = get_ioa_socket_type(ss->client_socket) == UDP_SOCKET &&
-                                   !is_allocation_valid(&ss->alloc);
+            ss->udp_auth_pending =
+                get_ioa_socket_type(ss->client_socket) == UDP_SOCKET && !is_allocation_valid(&ss->alloc);
             no_response = 1;
           }
           /* Pin origin only after the request was authenticated (MESSAGE-INTEGRITY validated). */

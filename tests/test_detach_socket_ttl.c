@@ -236,10 +236,9 @@ static void test_closing_all_pending_children_restores_every_source_budget(void)
   second_source.s4.sin_family = AF_INET;
   second_source.s4.sin_addr.s_addr = htonl(0x7f000002);
 
-  ioa_socket_handle first = create_ioa_socket_from_fd(e, -1, &listener, UDP_SOCKET, CLIENT_SOCKET,
-                                                       &first_source, NULL);
-  ioa_socket_handle second = create_ioa_socket_from_fd(e, -1, &listener, UDP_SOCKET, CLIENT_SOCKET,
-                                                        &second_source, NULL);
+  ioa_socket_handle first = create_ioa_socket_from_fd(e, -1, &listener, UDP_SOCKET, CLIENT_SOCKET, &first_source, NULL);
+  ioa_socket_handle second =
+      create_ioa_socket_from_fd(e, -1, &listener, UDP_SOCKET, CLIENT_SOCKET, &second_source, NULL);
   TEST_ASSERT_NOT_NULL(first);
   TEST_ASSERT_NOT_NULL(second);
   first->udp_pending_slot = turn_udp_pending_reserve(&first_source, 2, 1);

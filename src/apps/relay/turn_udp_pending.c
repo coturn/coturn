@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "turn_udp_pending.h"
-#include "turn_pending_source.h"
 #include "ns_turn_atomic.h"
+#include "turn_pending_source.h"
 
 /* Fixed storage across all listener threads. Collisions share a budget. */
 #define UDP_PENDING_BUCKETS 16384u

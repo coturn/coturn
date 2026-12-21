@@ -137,13 +137,17 @@ int register_callback_on_ioa_socket(ioa_engine_handle e, ioa_socket_handle s, in
   UNUSED_ARG(cb);
   UNUSED_ARG(ctx);
   UNUSED_ARG(clean_preexisting);
-  if (s == &relay_socket_v4) return 0;
+  if (s == &relay_socket_v4) {
+    return 0;
+  }
   return s == mobility_detached && !mobility_register_fails ? 0 : -1;
 }
 
 void set_ioa_socket_session(ioa_socket_handle s, ts_ur_super_session *session) {
   s->session = session;
-  if (s == mobility_detached) mobility_attached = session;
+  if (s == mobility_detached) {
+    mobility_attached = session;
+  }
 }
 
 SOCKET_APP_TYPE get_ioa_socket_app_type(ioa_socket_handle s) {
@@ -205,7 +209,9 @@ void delete_ioa_timer(ioa_timer_handle th) {
 void close_ioa_socket_after_processing_if_necessary(ioa_socket_handle s) {
   if (ioa_socket_tobeclosed(s)) {
     ++deferred_closes;
-    if (s == mobility_detached) close_ioa_socket(s);
+    if (s == mobility_detached) {
+      close_ioa_socket(s);
+    }
   }
 }
 
@@ -1785,7 +1791,9 @@ int create_relay_ioa_sockets(ioa_engine_handle e, ioa_socket_handle client_s, in
   UNUSED_ARG(reason);
   UNUSED_ARG(acb);
   if (client_s != ss.client_socket || acbarg != &ss || multiplex_peer_mode || transport != IPPROTO_UDP ||
-      address_family != STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV4) return -1;
+      address_family != STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV4) {
+    return -1;
+  }
   *rtp_s = &relay_socket_v4;
   return 0;
 }
@@ -1842,8 +1850,8 @@ static void test_udp_auth_lookup_retained_until_completion(void) {
   TEST_ASSERT_EQUAL_INT(0, sent_capture.calls);
 
   password_t password = {0};
-  resume_processing_after_username_check(0, TURN_KEY_LOOKUP_NOT_FOUND, 0, 0, session_key, password, &server,
-                                         ss.id, &input, (uint8_t *)SESSION_REALM);
+  resume_processing_after_username_check(0, TURN_KEY_LOOKUP_NOT_FOUND, 0, 0, session_key, password, &server, ss.id,
+                                         &input, (uint8_t *)SESSION_REALM);
   TEST_ASSERT_FALSE(ss.udp_auth_pending);
   TEST_ASSERT_EQUAL_INT(1, sent_capture.calls);
   TEST_ASSERT_EQUAL_UINT(1, deferred_closes);
@@ -1876,8 +1884,8 @@ static void test_failed_async_auth_releases_pending_reservation(void) {
   client_input_handler(ss.client_socket, IOA_EV_READ, &input, &ss, 1);
   TEST_ASSERT_TRUE(ss.udp_auth_pending);
   password_t password = {0};
-  resume_processing_after_username_check(0, TURN_KEY_LOOKUP_NOT_FOUND, 0, 0, session_key, password, &server,
-                                         ss.id, &input, (uint8_t *)SESSION_REALM);
+  resume_processing_after_username_check(0, TURN_KEY_LOOKUP_NOT_FOUND, 0, 0, session_key, password, &server, ss.id,
+                                         &input, (uint8_t *)SESSION_REALM);
 
   TEST_ASSERT_FALSE(ss.udp_auth_pending);
   TEST_ASSERT_EQUAL_UINT(1, mobility_detached_closes);
