@@ -1,6 +1,5 @@
 /*
- * Regression tests for the Redis format-string injection fixed in
- * GHSA-4g7c-p5wg-j4hp (CWE-134).
+ * Regression tests for the Redis format-string injection (CWE-134).
  *
  * Background: send_message_to_redis() used to build the Redis command's
  * *format string* by embedding the Redis key, which contains attacker

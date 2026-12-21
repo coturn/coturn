@@ -355,7 +355,7 @@ else()
     message(STATUS "MySQL headers not found; skipping test_mysql_dbd")
 endif()
 
-# Redis format-string-injection regression test (GHSA-4g7c-p5wg-j4hp).
+# Redis format-string injection regression test.
 # Compiles the real hiredis_libevent2.c (included by the test) with a capturing
 # redisAsyncCommand() stub and asserts attacker-controlled USERNAME/REALM never
 # enter the Redis command format string. Needs only the hiredis + libevent

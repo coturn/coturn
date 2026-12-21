@@ -182,7 +182,7 @@ def main():
             log.seek(0)
             print(log.read()[-6000:])
             raise
-    print("OK: all advisory vectors release temporary admission")
+    print("OK: all pre-authentication paths release temporary admission")
 
 
 if __name__ == "__main__":

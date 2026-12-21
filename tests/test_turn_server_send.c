@@ -1593,7 +1593,7 @@ static void prepare_unallocated_udp_session(void) {
 }
 
 /* A bare no-auth UDP request that never allocated must be marked for reap so
- * it does not linger until the 60s to-be-allocated watchdog (GHSA-4xqq). */
+ * it does not linger until the 60s to-be-allocated watchdog. */
 static void test_noauth_udp_without_allocation_is_reaped(void) {
   prepare_unallocated_udp_session();
   TEST_ASSERT_TRUE(should_reap_unallocated_udp(&ss));
@@ -2157,7 +2157,7 @@ static void test_mobility_detach_failure_preserves_original_allocation(void) {
   ur_map_free(&server.sessions_map);
 }
 
-/* TCP relays are outside the UDP session-map flood this advisory covers. */
+/* TCP relays are outside the UDP session-map flood this test covers. */
 static void test_noauth_tcp_without_allocation_is_not_reaped(void) {
   prepare_unallocated_udp_session();
   client_socket_v4.st = TCP_SOCKET;

@@ -160,7 +160,7 @@ static void test_allocate_survives_counter_wraparound(void) {
   free(t);
 }
 
-/* GHSA-847g-qmc6-6m4r: EVEN-PORT with the reservation (R) bit clear must
+/* EVEN-PORT with the reservation (R) bit clear must
  * allocate only the even port and leave its odd sibling in the pool. The
  * pre-fix allocator marked the sibling TPS_TAKEN_ODD unconditionally, but for
  * R=0 no RTCP socket is ever bound to it, so it was never released - every such
