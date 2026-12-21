@@ -92,7 +92,8 @@ target_include_directories(test_tcp_connection PRIVATE ../src/server ../src)
 find_package(OpenSSL QUIET)
 find_package(PkgConfig QUIET)
 pkg_check_modules(LIBEVENT QUIET libevent)
-coturn_add_test(test_alt_server_list test_alt_server_stubs.c)
+coturn_add_test(test_alt_server_list test_alt_server_stubs.c
+    ../src/server/ns_turn_maps.c ../src/apps/relay/turn_udp_pending.c)
 target_include_directories(test_alt_server_list PRIVATE
     ../src/server
     ../src/apps/common

@@ -27,16 +27,57 @@
 #include <string.h>
 
 #include "netengine.c"
+#include "turn_udp_pending.h"
 
 /* mainrelay.c normally defines this; in the test we own it. The tests below
  * operate on a local list, so a zeroed instance is enough. */
 turn_params_t turn_params;
 
 static turn_server_addrs_list_t list;
+static unsigned shutdown_calls;
+
+int shutdown_client_connection(turn_turnserver *server, ts_ur_super_session *ss, int force, const char *reason) {
+  TEST_ASSERT_EQUAL_INT(1, force);
+  TEST_ASSERT_EQUAL_STRING("Server shutdown", reason);
+  ioa_socket_handle socket = ss->client_socket;
+  turn_udp_pending_release(&socket->udp_pending_slot);
+  TEST_ASSERT_TRUE(ur_map_del(server->sessions_map, ss->id, NULL));
+  ++shutdown_calls;
+  return 0;
+}
 
 void setUp(void) {
   memset(&list, 0, sizeof(list));
+  shutdown_calls = 0;
   TEST_ASSERT_EQUAL_INT(0, TURN_MUTEX_INIT(&list.m));
+}
+
+static void test_shutdown_drains_pending_sessions_and_recovers_source_capacity(void) {
+  turn_turnserver server = {0};
+  server.sessions_map = ur_map_create();
+  ioa_addr source = {0};
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"192.0.2.71", 3000, &source));
+  ioa_socket children[2] = {0};
+  ts_ur_super_session sessions[2] = {0};
+  for (unsigned i = 0; i < 2; ++i) {
+    children[i].udp_pending_slot = turn_udp_pending_reserve(&source, 2, 2);
+    TEST_ASSERT_NOT_EQUAL(0, children[i].udp_pending_slot);
+    sessions[i].id = i + 1;
+    sessions[i].client_socket = &children[i];
+    TEST_ASSERT_TRUE(ur_map_put(server.sessions_map, sessions[i].id, &sessions[i]));
+  }
+  TEST_ASSERT_EQUAL_UINT32(2, turn_udp_pending_count());
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_reserve(&source, 3, 2));
+
+  drain_relay_sessions(&server);
+
+  TEST_ASSERT_EQUAL_UINT(2, shutdown_calls);
+  TEST_ASSERT_EQUAL_size_t(0, ur_map_size(server.sessions_map));
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  uint32_t recovered = turn_udp_pending_reserve(&source, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered);
+  turn_udp_pending_release(&recovered);
+  ur_map_free(&server.sessions_map);
 }
 
 void tearDown(void) {
@@ -146,6 +187,7 @@ static void test_del_bad_address_releases_mutex(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_shutdown_drains_pending_sessions_and_recovers_source_capacity);
   RUN_TEST(test_del_last_entry_empties_list_and_releases_mutex);
   RUN_TEST(test_list_usable_after_removing_last_entry);
   RUN_TEST(test_drain_multi_entry_list_to_zero);

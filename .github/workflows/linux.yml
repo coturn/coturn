@@ -99,6 +99,8 @@ jobs:
         working-directory: examples/
       - run: ./run_tests_udp_pending_isolation.sh
         working-directory: examples/
+      - run: ./run_tests_pending_shutdown.sh
+        working-directory: examples/
       - run: ./run_tests_stateless_binding.sh
         working-directory: examples/
       - run: ./run_tests_stateless_nonce.sh

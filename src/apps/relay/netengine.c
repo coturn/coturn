@@ -1641,6 +1641,35 @@ void setup_server(void) {
   barrier_wait();
 }
 
+typedef struct {
+  ts_ur_super_session *session;
+} shutdown_session_pick;
+
+static bool pick_shutdown_session(ur_map_key_type key, ur_map_value_type value, void *arg) {
+  UNUSED_ARG(key);
+  shutdown_session_pick *pick = (shutdown_session_pick *)arg;
+  pick->session = (ts_ur_super_session *)value;
+  return true;
+}
+
+/* Worker loops have stopped, so each relay session can be torn down on this
+ * thread. Pick outside shutdown_client_connection(): it removes map entries. */
+static void drain_relay_sessions(turn_turnserver *server) {
+  while (server && server->sessions_map && ur_map_size(server->sessions_map)) {
+    shutdown_session_pick pick = {0};
+    ur_map_foreach_arg(server->sessions_map, pick_shutdown_session, &pick);
+    if (!pick.session) {
+      break;
+    }
+    const size_t before = ur_map_size(server->sessions_map);
+    shutdown_client_connection(server, pick.session, 1, "Server shutdown");
+    if (ur_map_size(server->sessions_map) >= before) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Could not drain relay session during shutdown\n");
+      break;
+    }
+  }
+}
+
 void shutdown_server(void) {
   run_auth_server_flag = 0; /* turn_params.stop_turn_server is already true */
 
@@ -1681,6 +1710,16 @@ void shutdown_server(void) {
     pthread_join(authserver[sn].thr, NULL);
   }
   pthread_join(adminserver.thr, NULL);
+
+  for (size_t i = 0; i < get_real_general_relay_servers_number(); ++i) {
+    if (general_relay_servers[i]) {
+      drain_relay_sessions(&general_relay_servers[i]->server);
+    }
+  }
+
+  const uint32_t pending_udp = turn_udp_pending_count();
+  TURN_LOG_FUNC(pending_udp ? TURN_LOG_LEVEL_ERROR : TURN_LOG_LEVEL_INFO,
+                "Temporary UDP reservations after shutdown: %u\n", pending_udp);
 
   TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "All worker threads joined\n");
 }
