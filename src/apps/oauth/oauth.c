@@ -124,10 +124,6 @@ static int encode_token(const char *server_name, const char *gcm_nonce, const ch
 
   size_t base64encoded_etoken_length;
   char *tmp = base64_encode((unsigned char *)(etoken.token), etoken.size, &base64encoded_etoken_length);
-  if (!tmp) {
-    fprintf(stderr, "%s: cannot base64 encode oauth token\n", __FUNCTION__);
-    return -1;
-  }
   STRCPY(base64encoded_etoken, tmp);
   free(tmp);
 
@@ -167,7 +163,7 @@ static void print_token_body(oauth_token *dot) {
   size_t base64encoded_nonce_length;
   char *base64encoded_nonce =
       base64_encode((unsigned char *)dot->enc_block.nonce, dot->enc_block.nonce_length, &base64encoded_nonce_length);
-  printf("    nonce: %s\n", base64encoded_nonce ? base64encoded_nonce : "(null)");
+  printf("    nonce: %s\n", base64encoded_nonce);
   printf("    nonce length: %d\n", (int)dot->enc_block.nonce_length);
   free(base64encoded_nonce);
   printf("Token encrpyted body:\n");
