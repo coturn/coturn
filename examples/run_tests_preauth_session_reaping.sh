@@ -1,0 +1,9 @@
+#!/bin/sh
+
+# Synchronous pre-authentication replies must not retain sessions.
+set -eu
+BINDIR="../bin"
+if [ ! -f "$BINDIR/turnserver" ]; then
+    BINDIR="../build/bin"
+fi
+python3 scripts/preauth_session_reaping.py "$BINDIR/turnserver"

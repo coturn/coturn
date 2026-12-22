@@ -275,6 +275,9 @@ typedef struct _turn_params_ {
   bool relay_threads_configured;
 
   int sock_buf_size;
+  size_t udp_to_tcp_write_limit;
+  uint32_t udp_pending_session_limit;
+  uint32_t udp_pending_session_per_source;
 
   ////////////// Auth server ////////////////
 

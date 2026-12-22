@@ -78,6 +78,8 @@ jobs:
         working-directory: examples/
       - run: ./run_tests_mobility_resume_flood.sh
         working-directory: examples/
+      - run: ./run_tests_preauth_session_reaping.sh
+        working-directory: examples/
       - run: ./run_tests_stateless_binding.sh
         working-directory: examples/
       - run: ./run_tests_stateless_nonce.sh
@@ -150,6 +152,8 @@ jobs:
       - run: ./run_tests_mobility_quota.sh
         working-directory: examples/
       - run: ./run_tests_mobility_resume_flood.sh
+        working-directory: examples/
+      - run: ./run_tests_preauth_session_reaping.sh
         working-directory: examples/
       - run: ./run_tests_stateless_binding.sh
         working-directory: examples/

@@ -48,6 +48,8 @@
 
 prom_counter_t *packet_processed;
 prom_counter_t *packet_dropped;
+static prom_counter_t *write_dropped_packets;
+static prom_counter_t *write_dropped_bytes;
 
 prom_counter_t *stun_binding_request;
 prom_counter_t *stun_binding_response;
@@ -288,6 +290,11 @@ void start_prometheus_server(void) {
   // Packet counters
   packet_processed = prom_collector_registry_must_register_metric(
       prom_counter_new("turn_packet_processed", "Incoming packet processed", 0, NULL));
+  write_dropped_packets = prom_collector_registry_must_register_metric(
+      prom_counter_new("turn_udp_to_tcp_write_dropped_packets_total",
+                       "Packets dropped at the TCP/TLS client output queue limit", 0, NULL));
+  write_dropped_bytes = prom_collector_registry_must_register_metric(prom_counter_new(
+      "turn_udp_to_tcp_write_dropped_bytes_total", "Bytes dropped at the TCP/TLS client output queue limit", 0, NULL));
   packet_dropped = prom_collector_registry_must_register_metric(
       prom_counter_new("turn_packet_dropped", "Incoming packet dropped", 0, NULL));
 
@@ -495,6 +502,12 @@ void prom_flush_udp_counters(const struct prom_udp_counter_deltas *d) {
   }
   if (d->packets_dropped) {
     prom_counter_add(packet_dropped, (double)d->packets_dropped, NULL);
+  }
+  if (d->write_dropped_packets) {
+    prom_counter_add(write_dropped_packets, (double)d->write_dropped_packets, NULL);
+  }
+  if (d->write_dropped_bytes) {
+    prom_counter_add(write_dropped_bytes, (double)d->write_dropped_bytes, NULL);
   }
   if (d->recvmmsg_calls) {
     prom_counter_add(turn_udp_recvmmsg_calls, (double)d->recvmmsg_calls, NULL);

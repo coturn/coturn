@@ -851,6 +851,30 @@ Default value is 65535, according to RFC 5766.
 Set socket buffer size to a new value (in bytes).
 .TP
 .B
+\fB\-\-udp\-to\-tcp\-write\-limit\fP <bytes>
+Limit queued output per TCP/TLS client connection to 32768 through 16777216
+bytes (default 131072). Writes reaching or exceeding this limit are dropped.
+Relayed UDP traffic and TURN control replies share the queue. Larger limits
+absorb bursts but can increase delay and memory use. Use 32768 for the former
+behavior. TCP relay data connections retain their separate 192 KiB threshold.
+.TP
+.B
+\fB\-\-udp\-pending\-session\-limit\fP=<n>
+Maximum number of temporary plain UDP sessions across all listeners and relay
+threads (default 2048). The value must be a positive 32\-bit integer. New
+endpoints are silently dropped at capacity; established allocations and
+stateless replies remain available. Authentication and challenge retries have
+at most 15 seconds, unless a shorter watchdog applies. Mobility transitions
+use their separate deadline.
+.TP
+.B
+\fB\-\-udp\-pending\-session\-per\-source\fP=<n>
+Maximum number of temporary plain UDP sessions per IPv4 address or IPv6 /64
+(default 64). IPv4\-mapped IPv6 addresses share their IPv4 source limit.
+Sources that collide in the fixed accounting table share a limit. The value
+must be a positive 32\-bit integer; account for clients behind a common NAT.
+.TP
+.B
 \fB\-u\fP, \-\-user
 Long\-term security mechanism credentials user account,
 in the column\-separated form username:key.

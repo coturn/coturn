@@ -110,8 +110,8 @@ typedef void (*get_username_resume_cb)(int success, turn_key_lookup_result key_l
 typedef uint8_t *(*get_user_key_cb)(turnserver_id id, turn_credential_type ct, int in_oauth, int *out_oauth,
                                     uint8_t *uname, uint8_t *realm, get_username_resume_cb resume,
                                     ioa_net_data *in_buffer, uint64_t ctxkey, int *postpone_reply);
-typedef int (*check_new_allocation_quota_cb)(uint8_t *username, int oauth, uint8_t *realm);
-typedef void (*release_allocation_quota_cb)(uint8_t *username, int oauth, uint8_t *realm);
+typedef int (*check_new_allocation_quota_cb)(uint8_t *username, bool oauth, uint8_t *realm);
+typedef void (*release_allocation_quota_cb)(uint8_t *username, bool oauth, uint8_t *realm);
 typedef int (*send_socket_to_relay_cb)(turnserver_id id, uint64_t cid, stun_tid *tid, ioa_socket_handle s,
                                        int message_integrity, MESSAGE_TO_RELAY_TYPE rmt, ioa_net_data *nd,
                                        int can_resume);
@@ -296,7 +296,6 @@ int open_client_connection_session(turn_turnserver *server, struct socket_messag
 void turn_session_refresh_to_be_allocated_timeout(ts_ur_super_session *ss);
 int shutdown_client_connection(turn_turnserver *server, ts_ur_super_session *ss, int force, const char *reason);
 
-bool turn_should_reap_unallocated_noauth_udp(const turn_turnserver *server, const ts_ur_super_session *ss);
 void set_disconnect_cb(turn_turnserver *server, int (*disconnect)(ts_ur_super_session *));
 void set_unauthenticated_401_metric_cbs(turn_turnserver *server, unauthenticated_401_metric_cb request_cb,
                                         unauthenticated_401_metric_cb response_cb,
@@ -326,7 +325,14 @@ int report_turn_session_info(turn_turnserver *server, ts_ur_super_session *ss, i
 
 turn_time_t get_turn_server_time(turn_turnserver *server);
 
-void turn_cancel_session(turn_turnserver *server, turnsession_id sid);
+typedef enum { ADMIN_SCOPE_INVALID = 0, ADMIN_SCOPE_GLOBAL, ADMIN_SCOPE_REALM } admin_scope_t;
+
+typedef struct {
+  admin_scope_t scope;
+  char realm[STUN_MAX_REALM_SIZE + 1];
+} admin_authorization_t;
+
+void turn_cancel_session(turn_turnserver *server, turnsession_id sid, const admin_authorization_t *auth);
 
 /* Non-static relay input handler — called by multiplex-peer dispatch */
 void turn_peer_input_handler(ioa_socket_handle s, int event_type, ioa_net_data *data, void *arg, int can_resume);

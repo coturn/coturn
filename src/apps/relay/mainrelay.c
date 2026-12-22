@@ -152,7 +152,7 @@ turn_params_t turn_params = {
 
     "", /*listener_ifname*/
 
-    {"", ""},                                                                 /*redis_statsdb*/
+    {""},                                                                     /*redis_statsdb*/
     false,                                                                    /*use_redis_statsdb*/
     {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, NULL, NULL, NULL}, /*listener*/
     {NULL, 0},                                                                /*ip_whitelist*/
@@ -176,6 +176,9 @@ turn_params_t turn_params = {
     DEFAULT_GENERAL_RELAY_SERVERS_NUMBER, /*general_relay_servers_number*/
     false,                                /*relay_threads_configured*/
     UR_SERVER_SOCK_BUF_SIZE,
+    UDP_TO_TCP_WRITE_LIMIT_DEFAULT,
+    2048, /* udp_pending_session_limit */
+    64,   /* udp_pending_session_per_source */
 
     ////////////// Auth server /////////////////////////////////////
     "",
@@ -226,7 +229,7 @@ turn_params_t turn_params = {
     "",    /* prometheus key file (defaults to --pkey) */
 
     ///////////// Users DB //////////////
-    {(TURN_USERDB_TYPE)0, {"\0", "\0"}, {0, NULL, {NULL, 0}}},
+    {(TURN_USERDB_TYPE)0, {""}, {0, NULL, {NULL, 0}}},
 
     ///////////// CPUs //////////////////
     DEFAULT_CPUS_NUMBER,
@@ -971,12 +974,13 @@ static char Usage[] =
     "Options:\n"
     " -d, --listening-device	<device-name>		Listener interface device (NOT RECOMMENDED. Optional, Linux "
     "only).\n"
-    " -p, --listening-port		<port>		TURN listener port (Default: 3478).\n"
+    "                        Default: none\n"
+    " -p, --listening-port		<port>		TURN listener port.\n"
     "						Note: actually, TLS & DTLS sessions can connect to the \"plain\" TCP & "
     "UDP port(s), too,\n"
     "						if allowed by configuration.\n"
+    "                        Default: 3478\n"
     " --tls-listening-port		<port>		TURN listener port for TLS & DTLS listeners\n"
-    "						(Default: 5349).\n"
     "						Note: actually, \"plain\" TCP & UDP sessions can connect to the TLS & "
     "DTLS port(s), too,\n"
     "						if allowed by configuration. The TURN server\n"
@@ -989,30 +993,34 @@ static char Usage[] =
     "						For secure TCP connections, we currently support SSL version 3 and\n"
     "						TLS versions 1.0, 1.1 and 1.2. For secure UDP connections, we support\n"
     "						DTLS version 1.\n"
-    " --alt-listening-port<port>	<port>		Alternative listening port for STUN CHANGE_REQUEST (in RFC "
-    "5780 sense, \n"
-    "                                                or in old RFC 3489 sense, default is \"listening port plus "
-    "one\").\n"
-    " --alt-tls-listening-port	<port>		Alternative listening port for TLS and DTLS,\n"
-    " 						the default is \"TLS/DTLS port plus one\".\n"
+    "                        Default: 5349\n"
+    " --alt-listening-port		<port>		Alternative port for STUN CHANGE_REQUEST.\n"
+    "                        Default: listening port + 1\n"
+    " --alt-tls-listening-port	<port>		Alternative port for TLS and DTLS.\n"
+    "                        Default: TLS listening port + 1\n"
     " --tcp-proxy-port		<port>		Support connections from TCP loadbalancer on this port. The "
     "loadbalancer should\n"
     "						use the binary proxy protocol "
     "(https://www.haproxy.org/download/1.8/doc/proxy-protocol.txt)\n"
+    "                        Default: 0 (disabled)\n"
     " -L, --listening-ip		<ip>		Listener IP address of relay server. Multiple listeners can be "
     "specified.\n"
+    "                        Default: automatically detected local addresses\n"
     " --aux-server			<ip:port>	Auxiliary STUN/TURN server listening endpoint.\n"
     "						Auxiliary servers do not have alternative ports and\n"
     "						they do not support RFC 5780 functionality (CHANGE REQUEST).\n"
     "						Valid formats are 1.2.3.4:5555 for IPv4 and [1:2::3:4]:5555 for IPv6.\n"
+    "                        Default: none\n"
     " --udp-self-balance				(recommended for older Linuxes only) Automatically balance UDP "
     "traffic\n"
     "						over auxiliary servers (if configured).\n"
     "						The load balancing is using the ALTERNATE-SERVER mechanism.\n"
     "						The TURN client must support 300 ALTERNATE-SERVER response for this "
     "functionality.\n"
+    "                        Default: false\n"
     " -i, --relay-device		<device-name>	Relay interface device for relay sockets (NOT RECOMMENDED. "
     "Optional, Linux only).\n"
+    "                        Default: none\n"
     " -E, --relay-ip		<ip>			Relay address (the local IP address that will be used to relay "
     "the\n"
     "						packets to the peer).\n"
@@ -1027,6 +1035,7 @@ static char Usage[] =
     "						of the TURN session (if the requested relay address family is the "
     "same\n"
     "						as the family of the client socket).\n"
+    "                        Default: automatic, using the client socket address for a matching family\n"
     " -X, --external-ip  <public-ip[/private-ip]>	TURN Server public/private address mapping, if the server is "
     "behind NAT.\n"
     "						In that situation, if a -X is used in form \"-X ip\" then that ip will "
@@ -1045,56 +1054,78 @@ static char Usage[] =
     "						that option must be used several times in the command line, each entry "
     "must\n"
     "						have form \"-X public-ip/private-ip\", to map all involved addresses.\n"
+    "                        Default: none\n"
     " --allow-loopback-peers				Allow peers on the loopback addresses (127.x.x.x and ::1).\n"
+    "                        Default: false\n"
     " --no-multicast-peers				Disallow peers on well-known broadcast addresses (224.0.0.0 "
     "and above, and FFXX:*).\n"
+    "                        Default: false\n"
     " -m, --relay-threads		<number>	Number of relay threads to handle the established connections\n"
     "						(in addition to authentication thread and the listener thread).\n"
     "						If explicitly set to 0 then application runs in single-threaded mode.\n"
     "						If not set then a default OS-dependent optimal algorithm will be "
     "employed.\n"
-    "						The default thread number is the number of CPUs.\n"
     "						In older systems (pre-Linux 3.9) the number of UDP relay threads "
     "always equals\n"
     "						the number of listening endpoints (unless -m 0 is set).\n"
+    "                        Default: configured CPU count\n"
     " --cpus				<number>	Override system CPU count detection. Use this number\n"
     "						instead of the auto-detected CPU count.\n"
     "						Useful in virtualized/containerized environments where\n"
     "						the system reports the host CPU count instead of\n"
     "						the allocated container CPUs.\n"
+    "                        Default: detected active CPUs, minimum 2 and capped at the server thread limit\n"
     " --min-port			<port>		Lower bound of the UDP port range for relay endpoints "
     "allocation.\n"
-    "						Default value is 49152, according to RFC 5766.\n"
+    "                        Default: 49152\n"
     " --max-port			<port>		Upper bound of the UDP port range for relay endpoints "
     "allocation.\n"
-    "						Default value is 65535, according to RFC 5766.\n"
+    "                        Default: 65535\n"
+    "--udp-pending-session-limit <n>  Process-wide temporary UDP session limit (default 2048).\n"
+    "--udp-pending-session-per-source <n>  Temporary UDP sessions per IPv4 address or IPv6 /64 (default 64).\n"
+    "--udp-to-tcp-write-limit <bytes>  TCP/TLS client output queue limit (32768-16777216).\n"
+    "                        Default: 131072 bytes\n"
     "--sock-buf-size   <number>	Size of the socket buffer for UDP sockets (in bytes).\n"
+    "                        Default: 2097152 bytes\n"
     " -v, --verbose					'Moderate' verbose mode.\n"
+    "                        Default: false\n"
     " -V, --Verbose					Extra verbose mode, very annoying (for debug purposes only).\n"
+    "                        Default: false\n"
     " -o, --daemon					Start process as daemon (detach from current shell).\n"
+    "                        Default: false\n"
     " --no-software-attribute	 		DEPRECATED Production mode: hide the software version.\n"
+    "                        Default: true\n"
     " --software-attribute	 		Enable sending software attribute (for debugging).\n"
+    "                        Default: false\n"
     " -f, --fingerprint				Use fingerprints in the TURN messages.\n"
+    "                        Default: false\n"
     " -a, --lt-cred-mech				Use the long-term credential mechanism.\n"
+    "                        Default: false unless accounts or shared-secret authentication enable it\n"
     " -z, --no-auth					Do not use any credential mechanism, allow anonymous access.\n"
+    "                        Default: anonymous access when no credentials or authentication mechanism are configured\n"
     " -u, --user			<user:pwd>	User account, in form 'username:password', for long-term "
     "credentials.\n"
     "						Cannot be used with TURN REST API.\n"
+    "                        Default: none\n"
     " -r, --realm			<realm>		The default realm to be used for the users when no explicit\n"
     "						origin/realm relationship was found in the database.\n"
     "						Must be used with long-term credentials \n"
     "						mechanism or with TURN REST API.\n"
+    "                        Default: system domain name if available, otherwise empty\n"
     " --check-origin-consistency			The flag that sets the origin consistency check:\n"
     "						across the session, all requests must have the same\n"
     "						main ORIGIN attribute value (if the ORIGIN was\n"
     "						initially used by the session).\n"
+    "                        Default: false\n"
     " -q, --user-quota		<number>	Per-user allocation quota: how many concurrent allocations a user can "
     "create.\n"
     "						This option can also be set through the database, for a particular "
     "realm.\n"
+    "                        Default: 0 (unlimited)\n"
     " -Q, --total-quota		<number>	Total allocations quota: global limit on concurrent allocations.\n"
     "						This option can also be set through the database, for a particular "
     "realm.\n"
+    "                        Default: 0 (unlimited)\n"
     " -s, --max-bps			<number>	Default max bytes-per-second bandwidth a TURN session is "
     "allowed to handle\n"
     "						(input and output network streams are treated separately). Anything "
@@ -1103,15 +1134,19 @@ static char Usage[] =
     "						(within the available buffer limits).\n"
     "						This option can also be set through the database, for a particular "
     "realm.\n"
+    "                        Default: 0 (unlimited)\n"
     " -B, --bps-capacity		<number>	Maximum server capacity.\n"
     "						Total bytes-per-second bandwidth the TURN server is allowed to "
     "allocate\n"
     "						for the sessions, combined (input and output network streams are "
     "treated separately).\n"
-    " -c				<filename>	Configuration file name (default - turnserver.conf).\n"
+    "                        Default: 0 (unlimited)\n"
+    " -c				<filename>	Configuration file name.\n"
+    "                        Default: turnserver.conf\n"
 #if !defined(TURN_NO_SQLITE)
-    " -b, , --db, --userdb	<filename>		SQLite database file name; default - /var/db/turndb or\n"
+    " -b, --db, --userdb	<filename>		SQLite database file name; default - /var/db/turndb or\n"
     "						    /usr/local/var/db/turndb or /var/lib/turn/turndb.\n"
+    "                        Default: build-time TURNDB path\n"
 #endif
 #if !defined(TURN_NO_PQ)
     " -e, --psql-userdb, --sql-userdb <conn-string>	PostgreSQL database connection string, if used (default - "
@@ -1125,6 +1160,7 @@ static char Usage[] =
     "						"
     "http://www.postgresql.org/docs/9.2/static/libpq-connect.html#LIBPQ-CONNSTRING\n"
     "						for 9.x and newer connection string formats.\n"
+    "                        Default: none\n"
 #endif
 #if !defined(TURN_NO_MYSQL)
     " -M, --mysql-userdb	<connection-string>	MySQL database connection string, if used (default - empty, no "
@@ -1141,6 +1177,7 @@ static char Usage[] =
     "						(see http://dev.mysql.com/doc/refman/5.1/en/ssl-options.html for the\n"
     "						command options description).\n\n"
     "	        	          		All connection-string parameters are optional.\n\n"
+    "                        Default: none\n"
     " --secret-key-file	<filename>		This is the file path which contain secret key of aes encryption while "
     "using MySQL password encryption.\n"
     "						If you want to use in the MySQL connection string the password in "
@@ -1150,6 +1187,7 @@ static char Usage[] =
     "						Warning: If this option is set, then MySQL password must be set in "
     "\"mysql-userdb\" option in encrypted format!\n"
     "						If you want to use cleartext password then do not set this option!\n"
+    "                        Default: none\n"
 #endif
 #if !defined(TURN_NO_MONGO)
     " -J, --mongo-userdb	<connection-string>	MongoDB connection string, if used (default - empty, no "
@@ -1157,6 +1195,7 @@ static char Usage[] =
     "	                                	This database can be used for long-term credentials mechanism users,\n"
     "		                                and it can store the secret value(s) for secret-based timed "
     "authentication in TURN REST API.\n"
+    "                        Default: none\n"
 #endif
 #if !defined(TURN_NO_HIREDIS)
     " -N, --redis-userdb	<connection-string>	Redis user database connection string, if used (default - "
@@ -1169,6 +1208,7 @@ static char Usage[] =
     "					password=<database-user-password> port=<db-port> "
     "connect_timeout=<seconds>\".\n\n"
     "	        	          		All connection-string parameters are optional.\n\n"
+    "                        Default: none\n"
     " -O, --redis-statsdb	<connection-string>	Redis status and statistics database connection string, if "
     "used \n"
     "						(default - empty, no Redis stats DB used).\n"
@@ -1177,21 +1217,28 @@ static char Usage[] =
     "		                                and delivering traffic and allocation event notifications.\n"
     "						The connection string has the same parameters as redis-userdb "
     "connection string.\n"
+    "                        Default: none\n"
 #endif
 #if !defined(TURN_NO_PROMETHEUS)
-    " --prometheus					Enable prometheus metrics. It is disabled by default. If it is "
+    " --prometheus					Enable prometheus metrics. If it is "
     "enabled it will listen on port 9641 under the path /metrics\n"
     "						also the path / on this port can be used as a health check\n"
-    " --prometheus-port		<port>		Prometheus metrics port (Default: 9641).\n"
-    " --prometheus-address		<address>		Prometheus listening address (Default: any).\n"
-    " --prometheus-path		<path>		Prometheus serve path (Default: /metrics).\n"
+    "                        Default: false\n"
+    " --prometheus-port		<port>		Prometheus metrics port.\n"
+    "                        Default: 9641\n"
+    " --prometheus-address		<address>		Prometheus listening address.\n"
+    "                        Default: all interfaces\n"
+    " --prometheus-path		<path>		Prometheus serve path.\n"
+    "                        Default: /metrics\n"
     " --prometheus-username-labels			When metrics are enabled, add labels with client usernames.\n"
+    "                        Default: false\n"
     " --prometheus-tls				Serve the metrics endpoint over HTTPS instead of HTTP "
     "(optional). Implies --prometheus. Requires libmicrohttpd built with TLS support.\n"
-    " --prometheus-cert		<file>		PEM certificate for the HTTPS metrics endpoint "
-    "(Default: the server's --cert).\n"
-    " --prometheus-key		<file>		PEM private key for the HTTPS metrics endpoint "
-    "(Default: the server's --pkey).\n"
+    "                        Default: false\n"
+    " --prometheus-cert		<file>		PEM certificate for the HTTPS metrics endpoint.\n"
+    "                        Default: server certificate (--cert)\n"
+    " --prometheus-key		<file>		PEM private key for the HTTPS metrics endpoint.\n"
+    "                        Default: server private key (--pkey)\n"
 #endif
     " --use-auth-secret				TURN REST API flag.\n"
     "						Flag that sets a special authorization option that is based upon "
@@ -1199,6 +1246,7 @@ static char Usage[] =
     "						(TURN Server REST API, see "
     "https://github.com/coturn/coturn/blob/master/README.turnserver).\n"
     "						This option is used with timestamp.\n"
+    "                        Default: false\n"
     " --static-auth-secret		<secret>	'Static' authentication secret value (a string) for TURN REST "
     "API only.\n"
     "						If not set, then the turn server will try to use the 'dynamic' value\n"
@@ -1207,62 +1255,88 @@ static char Usage[] =
     "						by a separate program, so this is why it is 'dynamic'.\n"
     "						Multiple shared secrets can be used (both in the database and in the "
     "\"static\" fashion).\n"
+    "                        Default: no static secret, use database secrets if configured\n"
     " --no-auth-pings				Disable periodic health checks to 'dynamic' auth secret tables.\n"
+    "                        Default: false\n"
     " --no-dynamic-ip-list				Do not use dynamic allowed/denied peer ip list.\n"
+    "                        Default: false\n"
     " --no-dynamic-realms				Do not use dynamic realm assignment and options.\n"
+    "                        Default: false\n"
     " --server-name					Server name used for\n"
     "						the oAuth authentication purposes.\n"
-    "						The default value is the realm name.\n"
+    "                        Default: realm name\n"
     " --oauth					Support oAuth authentication.\n"
+    "                        Default: false\n"
     " --oauth-legacy-mac-key			Compute oAuth MESSAGE-INTEGRITY with only the first 16 bytes of\n"
     "						the token's 20-byte mac_key, as coturn did before; RFC 7635\n"
     "						requires the whole key. Only for clients or authorization servers\n"
-    "						that depend on the old behavior. Off by default.\n"
+    "						that depend on the old behavior.\n"
+    "                        Default: false\n"
     " -n						Do not use configuration file, take all parameters from the "
     "command line only.\n"
+    "                        Default: false\n"
     " --cert			<filename>		Certificate file, PEM format. Same file search rules\n"
     "						applied as for the configuration file.\n"
     "						If --no-tls is specified and --dtls is not,\n"
     "						then this parameter is not needed.\n"
+    "                        Default: turn_server_cert.pem\n"
     " --raw-public-keys[=<value>]			Enable raw public keys support (RFC 7250). Off by default;\n"
     "						requires OpenSSL 3.2.1 or later.\n"
+    "                        Default: false\n"
     " --pkey			<filename>		Private key file, PEM format. Same file search rules\n"
     "						applied as for the configuration file.\n"
     "						If --no-tls is specified and --dtls is not,\n"
     "						then this parameter is not needed.\n"
+    "                        Default: turn_server_pkey.pem\n"
     " --pkey-pwd		<password>		If the private key file is encrypted, then this password to be "
     "used.\n"
+    "                        Default: none\n"
     " --cipher-list		<cipher-string>		Allowed OpenSSL cipher list for TLS/DTLS connections.\n"
     "						Default value is \"DEFAULT\" for TLS/DTLS versions up to "
     "TLSv1.2/DTLSv1.2,\n"
     "						and the library default ciphersuites for TLSv1.3.\n"
+    "                        Default: OpenSSL defaults\n"
     " --CA-file		<filename>		CA file in OpenSSL format.\n"
     "						Forces TURN server to verify the client SSL certificates.\n"
     "						By default, no CA is set and no client certificate check is "
     "performed.\n"
+    "                        Default: none\n"
     " --ec-curve-name	<curve-name>		Curve name for EC ciphers, if supported by OpenSSL\n"
     "						library (TLS and DTLS). The default value is prime256v1,\n"
     "						if pre-OpenSSL 1.0.2 is used. With OpenSSL 1.0.2+,\n"
     "						an optimal curve will be automatically calculated, if not defined\n"
     "						by this option.\n"
+    "                        Default: automatic on OpenSSL 1.0.2+, otherwise prime256v1\n"
     " --dh566					Use 566 bits predefined DH TLS key. Default size of the predefined key "
     "is 2066.\n"
+    "                        Default: false\n"
     " --dh1066					Use 1066 bits predefined DH TLS key. Default size of the predefined "
     "key is 2066.\n"
+    "                        Default: false\n"
     " --dh-file	<dh-file-name>			Use custom DH TLS key, stored in PEM format in the file.\n"
     "						Flags --dh566 and --dh1066 are ignored when the DH key is taken from a "
     "file.\n"
+    "                        Default: none\n"
     " --tlsv1					Set TLSv1 as a minimum supported protocol version.\n"
+    "                        Default: false\n"
     " --tlsv1_1					Set TLSv1.1 as a minimum supported protocol version.\n"
+    "                        Default: false\n"
     " --no-tlsv1_2					Set TLSv1.3/DTLSv1.2 as a minimum supported protocol version.\n"
     "						With openssl-1.0.2 and below, do not allow "
     "TLSv1.2/DTLSv1.2 protocols.\n"
+    "                        Default: false\n"
     " --no-udp					Do not start UDP client listeners.\n"
+    "                        Default: false\n"
     " --no-tcp					Do not start TCP client listeners.\n"
+    "                        Default: false\n"
     " --no-tls					Do not start TLS client listeners.\n"
-    " --dtls					Start DTLS client listeners. DTLS is not started by default.\n"
+    "                        Default: false on TLS builds, true without TLS support\n"
+    " --dtls					Start DTLS client listeners.\n"
+    "                        Default: false\n"
     " --no-udp-relay					Do not allow UDP relay endpoints, use only TCP relay option.\n"
+    "                        Default: false\n"
     " --no-tcp-relay					Do not allow TCP relay endpoints, use only UDP relay options.\n"
+    "                        Default: false\n"
     " -l, --log-file		<filename>		Option to set the full path name of the log file.\n"
     "						By default, the turnserver tries to open a log file in\n"
     "						/var/log/turnserver/, /var/log, /var/tmp, /tmp and . (current) "
@@ -1273,55 +1347,69 @@ static char Usage[] =
     "everything\n"
     "						to the stdout; and \"syslog\" name will force all output to the "
     "syslog.\n"
+    "                        Default: first writable log location\n"
     " --no-stdout-log				Flag to prevent stdout log messages.\n"
     "						By default, all log messages are going to both stdout and to\n"
     "						a log file. With this option everything will be going to the log file "
     "only\n"
     "						(unless the log file itself is stdout).\n"
+    "                        Default: false\n"
     " --syslog					Output all log information into the system log (syslog), do not use "
     "the file output.\n"
-    " --syslog-facility             <value>          Set syslog facility for syslog messages. Default is ''.\n"
+    "                        Default: false\n"
+    " --syslog-facility             <value>          Set syslog facility for syslog messages.\n"
+    "                        Default: unset\n"
     " --simple-log					This flag means that no log file rollover will be used, and "
     "the log file\n"
     "						name will be constructed as-is, without PID and date appendage.\n"
     "						This option can be used, for example, together with the logrotate "
     "tool.\n"
+    "                        Default: false\n"
     " --log-min-level	<level>			Only emit log messages at or above this level: debug, info, "
     "warning,\n"
-    "						or error. Default is debug (everything). An unrecognized level is\n"
+    "						or error. An unrecognized level is\n"
     "						ignored with a warning.\n"
+    "                        Default: debug\n"
     " --new-log-timestamp[=<value>]		Use a full ISO-8601 timestamp in all logs. Enabled by default;\n"
     "						pass --new-log-timestamp=false for the legacy counter of\n"
     "						seconds since start.\n"
+    "                        Default: true\n"
     " --new-log-timestamp-format    	<format>	Set timestamp format (in strftime(1) format). Depends on "
     "--new-log-timestamp to be enabled.\n"
     "						Besides the strftime(1) conversions, %f expands to "
     "milliseconds.\n"
+    "                        Default: %FT%T.%f%z\n"
     " --log-binding					Log STUN binding request. It is now disabled by default to "
     "avoid DoS attacks.\n"
-    " --stale-nonce[=<value>]			Use extra security with nonce value having limited lifetime (default "
-    "600 secs).\n"
-    " --max-allocate-lifetime	<value>		Set the maximum value for the allocation lifetime. Default to 3600 "
-    "secs.\n"
-    " --channel-lifetime		<value>		Set the lifetime for channel binding, default to 600 secs.\n"
+    "                        Default: false\n"
+    " --stale-nonce[=<value>]			Use extra security with nonce value having limited lifetime.\n"
+    "                        Default: 600 seconds\n"
+    " --max-allocate-lifetime	<value>		Set the maximum value for the allocation lifetime.\n"
+    "                        Default: 3600 seconds\n"
+    " --channel-lifetime		<value>		Set the lifetime for channel binding.\n"
     "						This value MUST not be changed for production purposes.\n"
-    " --permission-lifetime		<value>		Set the value for the lifetime of the permission. Default to "
-    "300 secs.\n"
+    "                        Default: 600 seconds\n"
+    " --permission-lifetime		<value>		Set the value for the lifetime of the permission.\n"
     "						This MUST not be changed for production purposes.\n"
+    "                        Default: 300 seconds\n"
     " -S, --stun-only				Option to set standalone STUN operation only, all TURN requests will "
     "be ignored.\n"
+    "                        Default: false\n"
     "     --no-stun					Option to suppress STUN functionality, only TURN requests will "
     "be processed.\n"
+    "                        Default: false\n"
     " --alternate-server		<ip:port>	Set the TURN server to redirect the allocate requests (UDP and "
     "TCP services).\n"
     "						Multiple alternate-server options can be set for load balancing "
     "purposes.\n"
     "						See the docs for more information.\n"
+    "                        Default: none\n"
     " --tls-alternate-server	<ip:port>		Set the TURN server to redirect the allocate requests (DTLS "
     "and TLS services).\n"
     "						Multiple alternate-server options can be set for load balancing "
     "purposes.\n"
     "						See the docs for more information.\n"
+    "                        Default: none\n"
     " --udp-alternate-server	<ip:port>		Set the TURN server to redirect the allocate requests (UDP "
     "and DTLS services).\n"
     "						Takes precedence over --alternate-server and --udp-self-balance "
@@ -1329,52 +1417,65 @@ static char Usage[] =
     "						Multiple alternate-server options can be set for load balancing "
     "purposes.\n"
     "						See the docs for more information.\n"
+    "                        Default: none\n"
     " --tcp-alternate-server	<ip:port>		Set the TURN server to redirect the allocate requests (TCP "
     "service).\n"
     "						Takes precedence over --alternate-server for TCP clients.\n"
     "						Multiple alternate-server options can be set for load balancing "
     "purposes.\n"
     "						See the docs for more information.\n"
+    "                        Default: none\n"
     " -C, --rest-api-separator	<SYMBOL>	This is the timestamp/username separator symbol (character) in TURN "
     "REST API.\n"
-    "						The default value is ':'.\n"
-    " --max-allocate-timeout=<seconds>		Max time, in seconds, allowed for full allocation establishment. "
-    "Default is 60.\n"
+    "                        Default: :\n"
+    " --max-allocate-timeout=<seconds>		Max time, in seconds, allowed for full allocation establishment.\n"
+    "                        Default: 60 seconds (3 seconds in STUN-only mode)\n"
     " --dtls-half-open-timeout=<seconds>	Max time, in seconds, for a DTLS handshake to finish before the "
     "session is reaped.\n"
-    "						Default is 10. After the handshake completes, --max-allocate-timeout "
+    "						After the handshake completes, --max-allocate-timeout "
     "applies.\n"
+    "                        Default: 10 seconds\n"
     " --drain-min-allocations=<number>		In drain mode (SIGUSR1), shut down once the number of active "
     "allocations\n"
     "						drops to this value or below. Default is 0 (wait until all "
     "allocations are gone).\n"
+    "                        Default: 0\n"
     " --allowed-peer-ip=<ip[-ip]> 			Specifies an ip or range of ips that are explicitly allowed to "
     "connect to the \n"
     "						turn server. Multiple allowed-peer-ip can be set.\n"
+    "                        Default: none\n"
     " --denied-peer-ip=<ip[-ip]> 			Specifies an ip or range of ips that are not allowed to "
     "connect to the turn server.\n"
     "						Multiple denied-peer-ip can be set.\n"
+    "                        Default: none\n"
     " --pidfile <\"pid-file-name\">			File name to store the pid of the process.\n"
     "						Default is /var/run/turnserver.pid (if superuser account is used) or\n"
     "						/var/tmp/turnserver.pid .\n"
+    "                        Default: /var/run/turnserver.pid with fallback to a writable location\n"
     " --acme-redirect <URL>				Redirect ACME, i.e. HTTP GET requests matching "
     "'^/.well-known/acme-challenge/(.*)' to '<URL>$1'.\n"
     "						Default is '', i.e. no special handling for such requests.\n"
+    "                        Default: none\n"
     " --secure-stun					Require authentication of the STUN Binding request.\n"
     "						By default, the clients are allowed anonymous access to the STUN "
     "Binding functionality.\n"
+    "                        Default: false\n"
     " --proc-user <user-name>			User name to run the turnserver process.\n"
     "						After the initialization, the turnserver process\n"
     "						will make an attempt to change the current user ID to that user.\n"
+    "                        Default: current user\n"
     " --proc-group <group-name>			Group name to run the turnserver process.\n"
     "						After the initialization, the turnserver process\n"
     "						will make an attempt to change the current group ID to that group.\n"
+    "                        Default: current group\n"
     " --mobility					Mobility with ICE (MICE) specs support.\n"
+    "                        Default: false\n"
     " -K, --keep-address-family			Deprecated in favor of --allocation-default-address-family!!\n"
     "						TURN server allocates address family according TURN\n"
     "						Client <=> Server communication address family.\n"
     "						!! It breaks RFC6156 section-4.2 (violates default IPv4) !!\n"
-    " -A --allocation-default-address-family=<ipv4|ipv6|keep> 		Default is IPv4\n"
+    "                        Default: false\n"
+    " -A --allocation-default-address-family=<ipv4|ipv6|keep> 		Select the fallback address family.\n"
     "						TURN server allocates address family according TURN client requested "
     "address family. \n"
     "						If address family is not requested explicitly by client, then it falls "
@@ -1382,34 +1483,43 @@ static char Usage[] =
     "						The standard RFC explicitly define actually that this default must be "
     "IPv4,\n"
     "						so use other option values with care!\n"
-    " --cli					Turn ON the CLI support. By default it is always OFF.\n"
-    " --cli-ip=<IP>					Local system IP address to be used for CLI server endpoint. "
-    "Default value\n"
-    "						is 127.0.0.1.\n"
-    " --cli-port=<port>				CLI server port. Default is 5766.\n"
-    " --cli-password=<password>			CLI access password. Default is empty (no password).\n"
+    "                        Default: IPv4\n"
+    " --cli					Turn ON the CLI support.\n"
+    "                        Default: false\n"
+    " --cli-ip=<IP>					Local system IP address to be used for CLI server endpoint.\n"
+    "                        Default: 127.0.0.1\n"
+    " --cli-port=<port>				CLI server port.\n"
+    "                        Default: 5766\n"
+    " --cli-password=<password>			CLI access password.\n"
     "						For the security reasons, it is recommended to use the encrypted\n"
     "						for of the password (see the -P command in the turnadmin utility).\n"
     "						The dollar signs in the encrypted form must be escaped.\n"
-    " --web-admin					Enable Turn Web-admin support. By default it is disabled.\n"
+    "                        Default: none\n"
+    " --web-admin					Enable Turn Web-admin support.\n"
+    "                        Default: false\n"
     " --web-admin-ip=<IP>				Local system IP address to be used for Web-admin server "
-    "endpoint. Default value\n"
-    "						is 127.0.0.1.\n"
-    " --web-admin-port=<port>			Web-admin server port. Default is 8080.\n"
+    "endpoint.\n"
+    "                        Default: 127.0.0.1\n"
+    " --web-admin-port=<port>			Web-admin server port.\n"
+    "                        Default: 8080\n"
     " --web-admin-listen-on-workers			Enable for web-admin server to listens on STUN/TURN workers "
     "STUN/TURN ports.\n"
     "						By default it is disabled for security reasons!\n"
     "						(This behavior used to be the default behavior, and was enabled by "
     "default.)\n"
+    "                        Default: false\n"
     " --server-relay					Server relay. NON-STANDARD AND DANGEROUS OPTION. Only for "
     "those applications\n"
     "						when we want to run server applications on the relay endpoints.\n"
     "						This option eliminates the IP permissions check on the packets\n"
     "						incoming to the relay endpoints.\n"
+    "                        Default: false\n"
     " --cli-max-output-sessions			Maximum number of output sessions in ps CLI command.\n"
     "						This value can be changed on-the-fly in CLI. The default value is "
     "256.\n"
+    "                        Default: 256\n"
     " --no-rfc5780					DEPRECATED and now default, see --rfc5780.\n"
+    "                        Default: true\n"
     " --rfc5780					Enable RFC5780 (NAT behavior discovery).\n"
     "						Originally, if there are more than one listener address from the same\n"
     "						address family, then by default the NAT behavior discovery feature "
@@ -1421,17 +1531,20 @@ static char Usage[] =
     "amplification attack.)\n"
     "						Strongly encouraged to keep it off to decrease gain factor in STUN "
     "binding responses.\n"
+    "                        Default: false\n"
     " --stun-backward-compatibility		        Add the deprecated MAPPED-ADDRESS attribute to STUN Binding\n"
     "						responses, alongside XOR-MAPPED-ADDRESS, for clients that cannot "
     "parse\n"
     "						the latter. Strongly encouraged to keep it off to decrease gain factor "
     "in\n"
     "						STUN binding responses.\n"
+    "                        Default: false\n"
     " --rfc3489-compatibility			DEPRECATED. Enable handling of obsolete RFC 3489 (\"classic\" "
     "STUN)\n"
     "						Binding requests, which carry no magic cookie. Scheduled for removal "
     "in\n"
     "						the next major release; there is no replacement.\n"
+    "                        Default: false\n"
     " --rfc5766-channel-numbers			Accept ChannelBind channel numbers from the obsolete RFC 5766 "
     "range 0x5000-0x7FFF,\n"
     "						which RFC 8656 reserves for multiplexing collision avoidance "
@@ -1439,25 +1552,32 @@ static char Usage[] =
     "						compatibility with legacy clients; ChannelData on those "
     "channels may be dropped by\n"
     "						conformant demultiplexing endpoints.\n"
+    "                        Default: false\n"
     " --respond-http-unsupported			Return an HTTP reponse with a 400 status code to HTTP "
     "connections made to ports not\n"
     "						supporting HTTP. The default behaviour is to immediately "
     "close the connection.\n"
+    "                        Default: false\n"
     " --drop-invalid-packets-log			   Log invalid packets. The default behaviour is to not log "
     "invalid packets.\n"
+    "                        Default: false\n"
 #if defined(__linux__)
     " --udp-recvmmsg				   Linux-only batched UDP receive via recvmmsg() on the "
     "shared fan-in sockets (the client listener and, when --multiplex-peer is set, the per-thread relay socket). "
     "Enabled by default; disable with --udp-recvmmsg=false. Independent of --multiplex-peer and worth keeping on for "
     "high client concurrency. Per-session relay sockets are left on the single-recv path, where batching would only "
     "add buffer churn.\n"
+    "                        Default: true\n"
     " --udp-recvmmsg-log			   Log Linux recvmmsg batch occupancy stats every 10 seconds.\n"
+    "                        Default: false\n"
     " --udp-sendmmsg-log			   Log Linux sendmmsg/UDP-GSO egress batch occupancy and "
     "GSO-engagement "
     "stats every 10 seconds. Only meaningful with --multiplex-peer (which enables sendmmsg batching).\n"
+    "                        Default: false\n"
     " --udp-gso				   Enable Linux UDP-GSO (UDP_SEGMENT cmsg) when a sendmmsg batch shares "
     "destination and size; collapses N datagrams into one network-stack traversal. Requires "
     "--multiplex-peer (which enables sendmmsg batching).\n"
+    "                        Default: false\n"
 #endif
     " --multiplex-peer\n"
     "        Enable peer-side multiplexing relay mode (non-standard, optional).\n"
@@ -1469,28 +1589,34 @@ static char Usage[] =
     "        Eliminates port-range exhaustion. Incompatible with EVEN-PORT.\n"
     "        Implies sendmmsg batching on Linux. --udp-recvmmsg (on by default)\n"
     "        provides the recvmmsg window the batching piggybacks on.\n"
+    "                        Default: false\n"
     " --multiplex-peer-port <port>\n"
-    "        Base UDP port for multiplex-peer relay sockets. Default: 3480.\n"
+    "        Base UDP port for multiplex-peer relay sockets.\n"
     "        Total ports consumed = relay_threads * 2.\n"
+    "                        Default: 3480\n"
     " --multiplex-peer-max-peers <number>\n"
     "        Maximum distinct peer IP:port endpoints one allocation may keep in\n"
     "        the shared demux table. Further endpoints are refused with 508.\n"
-    "        Default: 256. Only meaningful with --multiplex-peer.\n"
+    "        Only meaningful with --multiplex-peer.\n"
+    "                        Default: 256\n"
     " --include-reason-string			   Include descriptive reason strings in STUN/TURN error responses.\n"
     "						   By default, only the standard reason phrase for the error code is\n"
     "						   sent. Enabling this option adds detailed error descriptions which\n"
     "						   may aid debugging but can also leak internal server information.\n"
+    "                        Default: false\n"
     " --unauthorized-ratelimit[=<mode>]              Enable per-source rate-limiting of 401\n"
     "                                                 Unauthorized responses on UDP. Mitigates\n"
     "                                                 reflection/amplification abuse where attackers\n"
     "                                                 spoof a victim's source address to bounce 401\n"
-    "                                                 challenges off the server. Off by default.\n"
+    "                                                 challenges off the server.\n"
     "                                                 <mode> is enforce (the default when given\n"
     "                                                 without a value, same as on/yes/true), observe\n"
     "                                                 (count and log what would be suppressed but\n"
     "                                                 still respond), or off.\n"
+    "                        Default: off\n"
     " --unauthorized-ratelimit-rps=<count>           Max 401 Unauthorized responses to send per\n"
-    "                                                 source IP per second (default 10).\n"
+    "                                                 source IP per second.\n"
+    "                        Default: 10\n"
     " --stateless-nonce                              Issue 401/438 challenge nonces as authenticated\n"
     "                                                 timestamp cookies (issue time + HMAC over the\n"
     "                                                 client address, keyed by a per-process secret)\n"
@@ -1500,12 +1626,14 @@ static char Usage[] =
     "                                                 state, bounding memory under spoofed-source floods\n"
     "                                                 of structurally valid STUN messages. On by default;\n"
     "                                                 disable with --stateless-nonce=false.\n"
+    "                        Default: true\n"
     " --stateless-nonce-secret=<secret>              Derive the stateless-nonce signing key from this\n"
     "                                                 secret instead of a random per-process key, so\n"
     "                                                 servers sharing the secret (and NTP-synced clocks)\n"
     "                                                 validate each other's nonces across restarts and\n"
     "                                                 load-balanced fleets. Use a high-entropy string.\n"
     "                                                 Implies --stateless-nonce.\n"
+    "                        Default: random key generated at startup\n"
     " --version					Print version (and exit).\n"
     " -h						Help\n"
     "\n";
@@ -1592,6 +1720,9 @@ enum EXTRA_OPTS {
   MIN_PORT_OPT,
   MAX_PORT_OPT,
   SOCK_BUF_SIZE_OPT,
+  UDP_PENDING_LIMIT_OPT,
+  UDP_PENDING_SOURCE_OPT,
+  UDP_TO_TCP_WRITE_LIMIT_OPT,
   STALE_NONCE_OPT,
   MAX_ALLOCATE_LIFETIME_OPT,
   CHANNEL_LIFETIME_OPT,
@@ -1725,6 +1856,9 @@ static const struct myoption long_options[] = {
     {"min-port", required_argument, NULL, MIN_PORT_OPT},
     {"max-port", required_argument, NULL, MAX_PORT_OPT},
     {"sock-buf-size", required_argument, NULL, SOCK_BUF_SIZE_OPT},
+    {"udp-pending-session-limit", required_argument, NULL, UDP_PENDING_LIMIT_OPT},
+    {"udp-pending-session-per-source", required_argument, NULL, UDP_PENDING_SOURCE_OPT},
+    {"udp-to-tcp-write-limit", required_argument, NULL, UDP_TO_TCP_WRITE_LIMIT_OPT},
     {"lt-cred-mech", optional_argument, NULL, 'a'},
     {"no-auth", optional_argument, NULL, 'z'},
     {"user", required_argument, NULL, 'u'},
@@ -2332,6 +2466,35 @@ static void set_option(int c, char *value) {
   case MAX_PORT_OPT:
     turn_params.max_port = get_port_value(value);
     break;
+  case UDP_PENDING_LIMIT_OPT:
+  case UDP_PENDING_SOURCE_OPT: {
+    char *end = NULL;
+    errno = 0;
+    const unsigned long limit = value ? strtoul(value, &end, 10) : 0;
+    if (!value || !isdigit((unsigned char)value[0]) || errno || *end || !limit || limit > UINT32_MAX) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Invalid UDP pending session limit: expected a positive 32-bit integer\n");
+      exit(EXIT_FAILURE);
+    }
+    if (c == UDP_PENDING_LIMIT_OPT) {
+      turn_params.udp_pending_session_limit = (uint32_t)limit;
+    } else {
+      turn_params.udp_pending_session_per_source = (uint32_t)limit;
+    }
+    break;
+  }
+  case UDP_TO_TCP_WRITE_LIMIT_OPT: {
+    char *end = NULL;
+    errno = 0;
+    const unsigned long limit = value ? strtoul(value, &end, 10) : 0;
+    if (!value || !isdigit((unsigned char)value[0]) || errno || *end || limit < UDP_TO_TCP_WRITE_LIMIT_MIN ||
+        limit > UDP_TO_TCP_WRITE_LIMIT_MAX) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Invalid udp-to-tcp-write-limit: expected %u to %u bytes\n",
+                    UDP_TO_TCP_WRITE_LIMIT_MIN, UDP_TO_TCP_WRITE_LIMIT_MAX);
+      exit(EXIT_FAILURE);
+    }
+    turn_params.udp_to_tcp_write_limit = (size_t)limit;
+    break;
+  }
   case SOCK_BUF_SIZE_OPT:
     turn_params.sock_buf_size = atoi(value);
     if (turn_params.sock_buf_size <= 0) {
@@ -2841,17 +3004,6 @@ static void set_option(int c, char *value) {
     fprintf(stderr, "\n%s\n", Usage);
     exit(-1);
   }
-
-  if (turn_params.default_users_db.persistent_users_db.userdb[0]) {
-    char *userdb_sanitized = sanitize_userdb_string(turn_params.default_users_db.persistent_users_db.userdb);
-    STRCPY(turn_params.default_users_db.persistent_users_db.userdb_sanitized, userdb_sanitized);
-    free(userdb_sanitized);
-  }
-  if (turn_params.redis_statsdb.connection_string[0]) {
-    char *connection_string = sanitize_userdb_string(turn_params.redis_statsdb.connection_string);
-    STRCPY(turn_params.redis_statsdb.connection_string_sanitized, connection_string);
-    free(connection_string);
-  }
 }
 
 static int parse_arg_string(char *sarg, int *c, char **value) {
@@ -2937,12 +3089,14 @@ static void read_config_file(int argc, char **argv, int pass) {
 
       char sbuf[1025];
       char sarg[1035];
+      size_t line_number = 0;
 
       for (;;) {
         char *s = fgets(sbuf, sizeof(sbuf) - 1, f);
         if (!s) {
           break;
         }
+        ++line_number;
         s = skip_blanks(s);
         if (s[0] == '#') {
           continue;
@@ -2961,7 +3115,7 @@ static void read_config_file(int argc, char **argv, int pass) {
           char *value = NULL;
           STRCPY(sarg, s);
           if (parse_arg_string(sarg, &c, &value) < 0) {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "Bad configuration format: %s\n", sarg);
+            TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "Bad configuration format on line %zu\n", line_number);
           } else if ((pass == 0) && (c == 'l')) {
             set_logfile(value);
           } else if ((pass == 0) && (c == NO_STDOUT_LOG_OPT)) {
@@ -2983,8 +3137,8 @@ static void read_config_file(int argc, char **argv, int pass) {
           } else if ((pass == 2) && (c == 'u')) {
             set_option(c, value);
           }
-          if (s[slen - 1] == 59) {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "Check config! The following line ends with semicolon: \"%s\" \n", s);
+          if (s[slen - 1] == ';') {
+            TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "Configuration line %zu ends with a semicolon\n", line_number);
           }
         }
       }
@@ -3480,15 +3634,13 @@ static void deny_one_db_connstr(const char *label, const char *connstr) {
     return;
   }
   for (size_t i = 0; i < n; ++i) {
-    if (add_ip_list_range(hosts[i], NULL, &turn_params.ip_blacklist) == 0) {
+    if (add_db_host_to_deny_list(hosts[i], &turn_params.ip_blacklist) == 0) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO,
-                    "Security: relay connections to the %s backend host %s are denied (auto denied-peer-ip)\n", label,
-                    hosts[i]);
+                    "Security: relay connections to the %s backend are denied (auto denied-peer-ip)\n", label);
     } else {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING,
-                    "Security: could not resolve %s backend host %s to auto-deny it; add an explicit "
-                    "denied-peer-ip for it.\n",
-                    label, hosts[i]);
+                    "Security: could not resolve a %s backend host to auto-deny it; add an explicit denied-peer-ip.\n",
+                    label);
     }
   }
 }
@@ -3737,7 +3889,7 @@ int main(int argc, char **argv) {
   argv += optind;
 
   if (argc > 0) {
-    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: Unknown argument: %s\n", argv[argc - 1]);
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: Unexpected positional argument\n");
   }
 
   if (use_lt_credentials && anon_credentials) {

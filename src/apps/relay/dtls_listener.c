@@ -1081,8 +1081,19 @@ static int handle_udp_packet(dtls_listener_relay_server_type *server, struct mes
       if (turn_params.no_udp) {
         return -1;
       }
+      /* Existing endpoints and stateless replies consume no pending capacity. */
+      uint32_t slot = turn_udp_pending_reserve(&sm->m.sm.nd.src_addr, turn_params.udp_pending_session_limit,
+                                               turn_params.udp_pending_session_per_source);
+      if (!slot) {
+        return 0;
+      }
       chs = create_ioa_socket_from_fd(ioa_eng, s->fd, s, UDP_SOCKET, CLIENT_SOCKET, &(sm->m.sm.nd.src_addr),
                                       get_local_addr_from_ioa_socket(s));
+      if (!chs) {
+        turn_udp_pending_release(&slot);
+        return -1;
+      }
+      chs->udp_pending_slot = slot;
     }
 
     s = chs;
@@ -1094,8 +1105,8 @@ static int handle_udp_packet(dtls_listener_relay_server_type *server, struct mes
         char rsaddr[MAX_IOA_ADDR_STRING];
         addr_to_string(get_local_addr_from_ioa_socket(s), saddr);
         addr_to_string(get_remote_addr_from_ioa_socket(s), rsaddr);
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: New UDP endpoint: local addr %s, remote addr %s\n", __FUNCTION__,
-                      (char *)saddr, (char *)rsaddr);
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: New UDP endpoint: local addr %s, remote addr %s, worker %u\n",
+                      __FUNCTION__, (char *)saddr, (char *)rsaddr, (unsigned)ts->id);
       }
       s->e = ioa_eng;
       set_ioa_socket_buf_size(s, ts->sock_buf_size);
@@ -1606,6 +1617,7 @@ static int create_server_socket(dtls_listener_relay_server_type *server, int rep
 
     set_raw_socket_ttl_options(udp_listen_fd, server->addr.ss.sa_family);
     set_raw_socket_tos_options(udp_listen_fd, server->addr.ss.sa_family);
+    turn_socket_set_reuseport_lb(udp_listen_fd);
 
     {
       const int max_binding_time = 60;
@@ -1690,6 +1702,8 @@ static int reopen_server_socket(dtls_listener_relay_server_type *server, evutil_
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot bind listener socket to device %s. Error: %s\n", server->ifname,
                     strerror(errno));
     }
+
+    turn_socket_set_reuseport_lb(udp_listen_fd);
 
     if (addr_bind(udp_listen_fd, &server->addr, 1, 1, UDP_SOCKET) < 0) {
       char saddr[MAX_IOA_ADDR_STRING];

@@ -188,69 +188,47 @@ static int bufferevent_enabled(struct bufferevent *bufev, short flags) {
   return (bufferevent_get_enabled(bufev) & flags);
 }
 
-static int is_socket_writeable(ioa_socket_handle s, size_t sz, const char *msg, int option) {
-  UNUSED_ARG(sz);
-  UNUSED_ARG(msg);
-  UNUSED_ARG(option);
+static bool uses_client_write_limit(ioa_socket_handle s) {
+  return s->sat == CLIENT_SOCKET && (s->st == TCP_SOCKET || s->st == TLS_SOCKET);
+}
 
+/* Preserve the exclusive boundary without overflowing queued + incoming. */
+static bool write_buffer_has_capacity(size_t queued, size_t incoming, size_t limit) {
+  return queued < limit && incoming < limit - queued;
+}
+
+enum write_check { CHECK_RELAY_BACKPRESSURE, CHECK_CLIENT_WRITE };
+
+static bool is_socket_writeable(ioa_socket_handle s, size_t sz, enum write_check check) {
   if (!s) {
-    return 0;
+    return false;
+  }
+  if (s->done || s->broken || s->tobeclosed || !s->bev) {
+    return true;
+  }
+  if (s->st != TCP_SOCKET && s->st != TLS_SOCKET && s->st != SCTP_SOCKET && s->st != TLS_SCTP_SOCKET) {
+    return true;
   }
 
-  if (!(s->done) && !(s->broken) && !(s->tobeclosed)) {
-
-    switch (s->st) {
-
-    case SCTP_SOCKET:
-    case TLS_SCTP_SOCKET:
-
-    case TCP_SOCKET:
-    case TLS_SOCKET:
-
-      if (s->bev) {
-
-        struct evbuffer *evb = bufferevent_get_output(s->bev);
-
-        if (evb) {
-          const size_t bufsz = evbuffer_get_length(evb);
-          const size_t newsz = bufsz + sz;
-
-          switch (s->sat) {
-          case TCP_CLIENT_DATA_SOCKET:
-          case TCP_RELAY_DATA_SOCKET:
-
-            switch (option) {
-            case 0:
-            case 1:
-              if (newsz >= BUFFEREVENT_MAX_TCP_TO_TCP_WRITE) {
-                return 0;
-              }
-              break;
-            case 3:
-            case 4:
-              if (newsz >= BUFFEREVENT_MAX_TCP_TO_TCP_WRITE) {
-                return 0;
-              }
-              break;
-            default:
-              return 1;
-            };
-            break;
-          default:
-            if (option == 2) {
-              if (newsz >= BUFFEREVENT_MAX_UDP_TO_TCP_WRITE) {
-                return 0;
-              }
-            }
-          };
-        }
-      }
-      break;
-    default:;
-    };
+  /* TCP relay data connections pause and resume reads instead of dropping
+   * individual writes. Only apply their limit during backpressure checks. */
+  const bool relay_data = s->sat == TCP_CLIENT_DATA_SOCKET || s->sat == TCP_RELAY_DATA_SOCKET;
+  size_t limit;
+  if (check == CHECK_RELAY_BACKPRESSURE) {
+    if (!relay_data) {
+      return true;
+    }
+    limit = BUFFEREVENT_MAX_TCP_TO_TCP_WRITE;
+  } else {
+    if (relay_data) {
+      return true;
+    }
+    /* TURN control replies and relayed data share the client queue. */
+    limit = uses_client_write_limit(s) ? turn_params.udp_to_tcp_write_limit : BUFFEREVENT_MAX_OTHER_WRITE;
   }
 
-  return 1;
+  struct evbuffer *out = bufferevent_get_output(s->bev);
+  return !out || write_buffer_has_capacity(evbuffer_get_length(out), sz, limit);
 }
 
 static void log_socket_event(ioa_socket_handle s, const char *msg, int error) {
@@ -660,11 +638,23 @@ static void maybe_log_udp_sendmmsg_stats(ioa_engine_handle e, turn_time_t now) {
  * counters as deltas. Called once per second from timer_handler so the global
  * prom_counter locks are hit ~1x/sec/thread instead of per batch. */
 static void maybe_flush_prom_counters(ioa_engine_handle e) {
-  if (!turn_params.prometheus || !e) {
+  if (!e) {
     return;
   }
 
   struct prom_udp_counter_deltas d = {0};
+  d.write_dropped_packets = e->write_dropped_packets;
+  d.write_dropped_bytes = e->write_dropped_bytes;
+  e->write_dropped_packets = e->write_dropped_bytes = 0;
+  if (d.write_dropped_packets && e->verbose) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO,
+                  "TCP/TLS client write limit (%zu bytes): dropped %llu packets (%llu bytes) in the last interval\n",
+                  turn_params.udp_to_tcp_write_limit, (unsigned long long)d.write_dropped_packets,
+                  (unsigned long long)d.write_dropped_bytes);
+  }
+  if (!turn_params.prometheus) {
+    return;
+  }
 
   d.packets_processed = e->prom_packets_processed - e->prom_packets_processed_flushed;
   d.packets_dropped = e->prom_packets_dropped - e->prom_packets_dropped_flushed;
@@ -929,35 +919,30 @@ ioa_timer_handle set_ioa_timer(ioa_engine_handle e, int secs, int ms, ioa_timer_
       flags |= EV_PERSIST;
     }
     struct event *ev = event_new(e->event_base, -1, flags, timer_event_handler, te);
-    struct timeval tv;
-
-    tv.tv_sec = secs;
-
-    if (te) {
-      te->ctx = ctx;
-      te->e = e;
-      te->ev = ev;
-      te->cb = cb;
-      te->txt = turn_strdup(txt);
+    if (!ev) {
+      free(te);
+      return NULL;
     }
 
+    te->ctx = ctx;
+    te->e = e;
+    te->ev = ev;
+    te->cb = cb;
+    te->txt = turn_strdup(txt);
+
+    struct timeval tv = {secs, ms * 1000};
+    const struct timeval *interval = &tv;
     if (!ms) {
-      tv.tv_usec = 0;
-      int found = 0;
-      int t;
-      for (t = 0; t < PREDEF_TIMERS_NUM; ++t) {
+      for (int t = 0; t < PREDEF_TIMERS_NUM; ++t) {
         if (e->predef_timer_intervals[t] == secs) {
-          evtimer_add(ev, &(e->predef_timers[t]));
-          found = 1;
+          interval = &e->predef_timers[t];
           break;
         }
       }
-      if (!found) {
-        evtimer_add(ev, &tv);
-      }
-    } else {
-      tv.tv_usec = ms * 1000;
-      evtimer_add(ev, &tv);
+    }
+    if (evtimer_add(ev, interval) < 0) {
+      delete_ioa_timer(te);
+      return NULL;
     }
 
     ret = te;
@@ -1521,6 +1506,10 @@ ioa_socket_handle mp_get_socket(ioa_engine_handle e, int af) {
     return NULL;
   }
   return (af == AF_INET6) ? e->mp_sock_v6 : e->mp_sock_v4;
+}
+
+static bool is_shared_multiplex_peer_socket(const ioa_socket_handle s) {
+  return s && s->e && (s == s->e->mp_sock_v4 || s == s->e->mp_sock_v6);
 }
 
 uint16_t mp_get_port(ioa_engine_handle e, int af) {
@@ -2129,6 +2118,8 @@ void close_ioa_socket(ioa_socket_handle s) {
 
     s->done = 1;
 
+    turn_udp_pending_release(&s->udp_pending_slot);
+
     /* Release the DTLS half-open slot if this socket's handshake never finished.
      * Idempotent via the flag; a completed handshake already cleared it in the
      * listener's data path. */
@@ -2268,6 +2259,9 @@ ioa_socket_handle detach_ioa_socket(ioa_socket_handle s) {
 
     ret->family = get_ioa_socket_address_family(s);
 
+    /* A mobility handoff transfers the reservation to the destination relay. */
+    ret->udp_pending_slot = s->udp_pending_slot;
+    s->udp_pending_slot = 0;
     ret->st = s->st;
     ret->sat = s->sat;
     ret->bound = s->bound;
@@ -3098,13 +3092,13 @@ static int socket_input_worker(ioa_socket_handle s) {
 
   if (tcp_congestion_control && s->sub_session && s->bev) {
     if (s == s->sub_session->client_s && (s->sub_session->peer_s)) {
-      if (!is_socket_writeable(s->sub_session->peer_s, STUN_BUFFER_SIZE, __FUNCTION__, 0)) {
+      if (!is_socket_writeable(s->sub_session->peer_s, STUN_BUFFER_SIZE, CHECK_RELAY_BACKPRESSURE)) {
         if (bufferevent_enabled(s->bev, EV_READ)) {
           bufferevent_disable(s->bev, EV_READ);
         }
       }
     } else if (s == s->sub_session->peer_s && (s->sub_session->client_s)) {
-      if (!is_socket_writeable(s->sub_session->client_s, STUN_BUFFER_SIZE, __FUNCTION__, 1)) {
+      if (!is_socket_writeable(s->sub_session->client_s, STUN_BUFFER_SIZE, CHECK_RELAY_BACKPRESSURE)) {
         if (bufferevent_enabled(s->bev, EV_READ)) {
           bufferevent_disable(s->bev, EV_READ);
         }
@@ -3446,6 +3440,12 @@ static void socket_input_handler(evutil_socket_t fd, short what, void *arg) {
 
 void close_ioa_socket_after_processing_if_necessary(ioa_socket_handle s) {
   if (s && ioa_socket_tobeclosed(s)) {
+    /* Allocations and the engine retain this socket for the lifetime of the
+     * relay thread. A failed send to one peer must not free it. */
+    if (is_shared_multiplex_peer_socket(s)) {
+      s->tobeclosed = 0;
+      return;
+    }
 
     if (s->special_session) {
       free(s->special_session);
@@ -3513,7 +3513,7 @@ static void socket_output_handler_bev(struct bufferevent *bev, void *arg) {
         if (s == s->sub_session->client_s) {
           if (s->sub_session->peer_s && s->sub_session->peer_s->bev) {
             if (!bufferevent_enabled(s->sub_session->peer_s->bev, EV_READ)) {
-              if (is_socket_writeable(s->sub_session->peer_s, STUN_BUFFER_SIZE, __FUNCTION__, 3)) {
+              if (is_socket_writeable(s->sub_session->peer_s, STUN_BUFFER_SIZE, CHECK_RELAY_BACKPRESSURE)) {
                 bufferevent_enable(s->sub_session->peer_s->bev, EV_READ);
                 socket_input_handler_bev(s->sub_session->peer_s->bev, s->sub_session->peer_s);
               }
@@ -3522,7 +3522,7 @@ static void socket_output_handler_bev(struct bufferevent *bev, void *arg) {
         } else if (s == s->sub_session->peer_s) {
           if (s->sub_session->client_s && s->sub_session->client_s->bev) {
             if (!bufferevent_enabled(s->sub_session->client_s->bev, EV_READ)) {
-              if (is_socket_writeable(s->sub_session->client_s, STUN_BUFFER_SIZE, __FUNCTION__, 4)) {
+              if (is_socket_writeable(s->sub_session->client_s, STUN_BUFFER_SIZE, CHECK_RELAY_BACKPRESSURE)) {
                 bufferevent_enable(s->sub_session->client_s->bev, EV_READ);
                 socket_input_handler_bev(s->sub_session->client_s->bev, s->sub_session->client_s);
               }
@@ -4361,8 +4361,16 @@ int send_data_from_ioa_socket_nbh(ioa_socket_handle s, ioa_addr *dest_addr, ioa_
 
       ret = (int)ioa_network_buffer_get_size(nbh);
 
-      if (tcp_congestion_control && !is_socket_writeable(s, (size_t)ret, __FUNCTION__, 2)) {
-        break; /* drop the packet; ret already == size */
+      if (tcp_congestion_control && !is_socket_writeable(s, (size_t)ret, CHECK_CLIENT_WRITE)) {
+        /* As with a bandwidth drop, consume the buffer without reporting a send. */
+        if (skip) {
+          *skip = 1;
+        }
+        if (uses_client_write_limit(s)) {
+          ++s->e->write_dropped_packets;
+          s->e->write_dropped_bytes += (size_t)ret;
+        }
+        break;
       }
 
       s->in_write = 1;
@@ -4417,7 +4425,10 @@ int send_data_from_ioa_socket_nbh(ioa_socket_handle s, ioa_addr *dest_addr, ioa_
       udp_sendmmsg_flush_if_pending();
       ret = udp_send(s, dest_addr, (char *)ioa_network_buffer_data(nbh), ioa_network_buffer_get_size(nbh));
       if (ret < 0) {
-        s->tobeclosed = 1;
+        /* A destination error cannot invalidate the per-thread shared relay. */
+        if (!is_shared_multiplex_peer_socket(s)) {
+          s->tobeclosed = 1;
+        }
 #if defined(EADDRNOTAVAIL)
         const int perr = socket_errno();
 #endif

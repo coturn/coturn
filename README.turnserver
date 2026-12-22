@@ -487,6 +487,15 @@ Options with values:
 
 --sock-buf-size		Set socket buffer size to a new value (in bytes).
 
+--udp-to-tcp-write-limit <bytes>
+			Limit queued output per TCP/TLS client connection.
+			Accepts 32768 to 16777216 bytes. Default 131072 (128 KiB).
+			Writes reaching or exceeding the limit are dropped. UDP relay
+			traffic and TURN control replies share the queue. Larger limits
+			absorb bursts but increase possible delay and memory use.
+			Set 32768 to restore the previous limit. TCP relay data
+			connections retain their separate 192 KiB threshold.
+
 -u, --user		Long-term security mechanism credentials user account,
 			in the column-separated form username:key.
 			Multiple user accounts may be used in the command line.
@@ -509,7 +518,9 @@ Options with values:
 
 -q, --user-quota	Per-user allocations quota: how many concurrent
 			allocations a user can create. This option can also be set
-			through the database, for a particular realm.
+			through the database, for a particular realm. With OAuth,
+			the OAuth key id (kid) carried in the USERNAME attribute
+			is used as the user identity.
 
 -Q, --total-quota	Total allocations quota: global limit on concurrent allocations.
 			This option can also be set through the database, for a particular realm.
@@ -649,6 +660,20 @@ Options with values:
 			completes, --max-allocate-timeout applies. Concurrent half-open
 			handshakes are also limited globally and per source address
 			(IPv4 host or IPv6 /64).
+
+--udp-pending-session-limit=<n>	Maximum number of temporary plain UDP sessions
+			across all listeners and relay threads. Default is 2048. The value
+			must be a positive 32-bit integer. New endpoints are silently
+			dropped at capacity; established allocations and stateless replies
+			remain available. Authentication and challenge retries have at
+			most 15 seconds, unless a shorter watchdog applies. Mobility
+			transitions use their separate deadline.
+
+--udp-pending-session-per-source=<n>	Maximum number of temporary plain UDP sessions
+			per IPv4 address or IPv6 /64. Default is 64. IPv4-mapped IPv6
+			addresses share their IPv4 source limit. Sources that collide in
+			the fixed accounting table share a limit. The value must be a
+			positive 32-bit integer; account for clients behind a common NAT.
 
 --drain-min-allocations	In drain mode (entered on SIGUSR1), shut down once the number of
 			active allocations drops to this value or below.
@@ -1057,8 +1082,10 @@ pages are basic and self-explanatory.
 To make the HTTPS interface active, the database table admin_user must be
 populated with the admin user account(s). An admin user can be a superuser
 (if not assigned to a particular realm) or a restricted user (if assigned to
-a realm). The restricted admin users can perform only limited actions, within
-their corresponding realms.
+a realm). Restricted administrators can manage users and shared secrets and
+cancel active sessions within their own realm. Only superusers can change
+ORIGIN mappings, quotas, bandwidth limits, or peer IP allow and deny rules,
+including rules that apply to a single realm.
 
 =================================
 

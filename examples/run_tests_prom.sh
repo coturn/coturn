@@ -171,6 +171,14 @@ stop_turnserver
 echo "Running turnserver with prometheus, using defaults"
 start_turnserver --prometheus
 assert_prom_response "http://localhost:9641/metrics"
+body=$(wget --quiet --output-document=- --tries=1 "http://localhost:9641/metrics")
+for unit in packets bytes; do
+  metric="turn_udp_to_tcp_write_dropped_${unit}_total"
+  if ! grep -q "^# TYPE ${metric} counter$" <<< "$body"; then
+    echo "FAIL: missing ${metric} counter"
+    exit 1
+  fi
+done
 stop_turnserver
 
 echo "Running turnserver with prometheus, using custom address and port"

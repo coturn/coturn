@@ -63,7 +63,7 @@ static void test_is_loopback_ipv6(void) {
   TEST_ASSERT_TRUE(ioa_addr_is_loopback(&addr));
 }
 
-/* Regression for GHSA-w4hf-cr3w-6h79: the IPv4-mapped form of 127.0.0.1 must be
+/* The IPv4-mapped form of 127.0.0.1 must be
  * classified as loopback, otherwise the default loopback peer guard is bypassed. */
 static void test_is_loopback_mapped_ipv4_loopback(void) {
   ioa_addr addr = {0};
@@ -200,10 +200,9 @@ static void test_in_range_native_ipv6_non_prefix_aligned(void) {
 }
 
 /* A wide native-IPv6 span must include the addresses between its endpoints; the
- * component-wise bug collapsed the advisory's [2001:db8:: - 2001:db9::] range to
- * just its two endpoints. Addresses below are the report's own examples: the
- * PoC Case 2 peers (2001:db8::1 and its fully-expanded form) and the exploit
- * scenario's internal DNS/DB host 2001:db8::53. */
+ * component-wise bug collapsed the [2001:db8:: - 2001:db9::] range to
+ * just its two endpoints. The cases below include 2001:db8::1 and its
+ * fully expanded form, plus an internal address at 2001:db8::53. */
 static void test_in_range_native_ipv6_wide_span(void) {
   ioa_addr a = {0}, b = {0};
   make_addr("2001:db8::", &a);

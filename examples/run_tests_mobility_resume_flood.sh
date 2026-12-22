@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Chained-mobility-resume exhaustion regression (GHSA-hpq3-g7x4-h7xx).
+# Chained mobility resume exhaustion regression.
 #
 # With --mobility, an authenticated user can resume one allocation repeatedly
 # from fresh 5-tuples without ever completing a handoff. Each resume opens a new
@@ -104,7 +104,7 @@ if [ "${n:-0}" -ge "$expected" ]; then
 else
     echo "FAIL: only $n superseded-pending teardowns, expected >= $expected"
     echo "  Orphaned pending sessions accumulate: the chained-resume memory"
-    echo "  exhaustion (GHSA-hpq3-g7x4-h7xx) is not bounded."
+    echo "  exhaustion is not bounded."
     echo "--- turnserver mobility/close lines (last 20) ---"
     grep -iE "mobil|handoff|closed|superseded" "$TURNSERVER_LOG" 2>/dev/null | tail -20
     exit 1

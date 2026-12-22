@@ -9,8 +9,13 @@ as the main TURN/STUN listener. The Web admin pages are basic and self-explanato
 To make the HTTPS interface active, the database table admin_user must be
 populated with the admin user account(s). An admin user can be a superuser
 (if not assigned to a particular realm) or a restricted user (if assigned to
-a realm). The restricted admin users can perform only limited actions, within
-their corresponding realms.
+a realm). Restricted administrators can manage users and shared secrets and
+cancel active sessions within their own realm. Only superusers can change
+ORIGIN mappings, quotas, bandwidth limits, or peer IP allow and deny rules,
+including rules that apply to a single realm.
+
+See [HTTPS administrator authorization](admin-authorization.md) for the permission
+matrix and the session cancellation and configuration checks.
 
 ## Telnet CLI management interface
 

@@ -3055,12 +3055,14 @@ int add_integrity(app_ur_conn_info *clnet_info, stun_buffer *message) {
 
       uint16_t method = stun_get_method_str(message->buf, message->len);
 
-      int cok = clnet_info->cok;
+      /* The test keys span different realms. Renew the token for the same
+       * key id throughout the allocation, including retries and Refresh. */
+      if (!clnet_info->key_set) {
+        clnet_info->cok = ((unsigned short)turn_random_number()) % 3;
+      }
+      const int cok = clnet_info->cok;
 
-      if (((method == STUN_METHOD_ALLOCATE) || (method == STUN_METHOD_REFRESH)) || !(clnet_info->key_set)) {
-
-        cok = ((unsigned short)turn_random_number()) % 3;
-        clnet_info->cok = cok;
+      if (method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH || !clnet_info->key_set) {
         oauth_token otoken;
         encoded_oauth_token etoken;
         uint8_t nonce[12];

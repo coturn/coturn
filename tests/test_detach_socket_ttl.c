@@ -46,14 +46,14 @@ static void make_loopback_pair(ioa_addr *local, ioa_addr *remote, evutil_socket_
 
   socklen_t slen = sizeof(sa);
   TEST_ASSERT_EQUAL_INT(0, getsockname(fd, (struct sockaddr *)&sa, &slen));
-  addr_cpy(local, (const ioa_addr *)&sa);
+  local->s4 = sa;
 
   /* Distinct remote so addr_connect in detach has somewhere to go. */
   memset(&sa, 0, sizeof(sa));
   sa.sin_family = AF_INET;
   sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   sa.sin_port = htons(9); /* discard */
-  addr_cpy(remote, (const ioa_addr *)&sa);
+  remote->s4 = sa;
 
   *fd_out = fd;
 }
@@ -152,9 +152,125 @@ static void test_detach_same_fd_preserves_ttl_tos_cache(void) {
   free(e);
 }
 
+static void test_shared_relay_survives_peer_send_error_and_close_check(void) {
+  ioa_engine_handle e = make_engine();
+  ioa_addr local = {0};
+  ioa_addr peer = {0};
+  evutil_socket_t fd = -1;
+  make_loopback_pair(&local, &peer, &fd);
+  ioa_socket_handle relay = create_ioa_socket_from_fd(e, fd, NULL, UDP_SOCKET, RELAY_SOCKET, NULL, &local);
+  TEST_ASSERT_NOT_NULL(relay);
+  e->mp_sock_v4 = relay;
+  e->mp_enabled = 1;
+
+  /* A pipe has a valid descriptor but sendto() rejects it as a socket. */
+  int pipe_fds[2];
+  TEST_ASSERT_EQUAL_INT(0, pipe(pipe_fds));
+  const evutil_socket_t valid_fd = relay->fd;
+  relay->fd = pipe_fds[1];
+  ioa_network_buffer_handle nbh = ioa_network_buffer_allocate(e);
+  TEST_ASSERT_NOT_NULL(nbh);
+  ioa_network_buffer_data(nbh)[0] = 42;
+  ioa_network_buffer_set_size(nbh, 1);
+  TEST_ASSERT_TRUE(send_data_from_ioa_socket_nbh(relay, &peer, nbh, TTL_IGNORE, TOS_IGNORE, NULL) < 0);
+  relay->fd = valid_fd;
+  close(pipe_fds[0]);
+  close(pipe_fds[1]);
+  TEST_ASSERT_FALSE(ioa_socket_tobeclosed(relay));
+
+  /* The close check must also guard against a flag set by another path. */
+  relay->tobeclosed = 1;
+  close_ioa_socket_after_processing_if_necessary(relay);
+  TEST_ASSERT_EQUAL_PTR(relay, e->mp_sock_v4);
+  TEST_ASSERT_FALSE(ioa_socket_tobeclosed(relay));
+
+  addr_set_port(&peer, 9);
+  nbh = ioa_network_buffer_allocate(e);
+  TEST_ASSERT_NOT_NULL(nbh);
+  ioa_network_buffer_data(nbh)[0] = 43;
+  ioa_network_buffer_set_size(nbh, 1);
+  TEST_ASSERT_EQUAL_INT(1, send_data_from_ioa_socket_nbh(relay, &peer, nbh, TTL_IGNORE, TOS_IGNORE, NULL));
+
+  e->mp_sock_v4 = NULL;
+  close_ioa_socket(relay);
+  /* send_data_from_ioa_socket_nbh() returns buffers to the engine cache.
+   * Drain the fixture's cache before freeing its engine. */
+  while (e->bufs.tsz) {
+    ioa_network_buffer_handle pooled = ioa_network_buffer_allocate(e);
+    ioa_network_buffer_delete(NULL, pooled);
+  }
+  free(e);
+}
+
+static void test_detach_moves_pending_udp_slot(void) {
+  ioa_engine_handle e = make_engine();
+  ioa_addr local = {0};
+  ioa_addr remote = {0};
+  local.s4.sin_family = AF_INET;
+  remote.s4.sin_family = AF_INET;
+  remote.s4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  evutil_socket_t fd = socket(AF_INET, SOCK_DGRAM, 0);
+  TEST_ASSERT_TRUE(fd >= 0);
+  ioa_socket_handle child = create_ioa_socket_from_fd(e, fd, NULL, UDP_SOCKET, CLIENT_SOCKET, &remote, &local);
+  TEST_ASSERT_NOT_NULL(child);
+  child->udp_pending_slot = turn_udp_pending_reserve(&remote, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, child->udp_pending_slot);
+  ioa_socket_handle detached = detach_ioa_socket(child);
+  TEST_ASSERT_NOT_NULL(detached);
+  TEST_ASSERT_EQUAL_UINT32(0, child->udp_pending_slot);
+  close_ioa_socket(child);
+  TEST_ASSERT_EQUAL_UINT32(1, turn_udp_pending_count());
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_reserve(&remote, 2, 1));
+  close_ioa_socket(detached);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  uint32_t recovered = turn_udp_pending_reserve(&remote, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered);
+  turn_udp_pending_release(&recovered);
+  free(e);
+}
+
+static void test_closing_all_pending_children_restores_every_source_budget(void) {
+  ioa_engine_handle e = make_engine();
+  ioa_socket listener = {.fd = -1};
+  ioa_addr first_source = {0};
+  ioa_addr second_source = {0};
+  first_source.s4.sin_family = AF_INET;
+  first_source.s4.sin_addr.s_addr = htonl(0x7f000001);
+  second_source.s4.sin_family = AF_INET;
+  second_source.s4.sin_addr.s_addr = htonl(0x7f000002);
+
+  ioa_socket_handle first = create_ioa_socket_from_fd(e, -1, &listener, UDP_SOCKET, CLIENT_SOCKET, &first_source, NULL);
+  ioa_socket_handle second =
+      create_ioa_socket_from_fd(e, -1, &listener, UDP_SOCKET, CLIENT_SOCKET, &second_source, NULL);
+  TEST_ASSERT_NOT_NULL(first);
+  TEST_ASSERT_NOT_NULL(second);
+  first->udp_pending_slot = turn_udp_pending_reserve(&first_source, 2, 1);
+  second->udp_pending_slot = turn_udp_pending_reserve(&second_source, 2, 1);
+  TEST_ASSERT_NOT_EQUAL(0, first->udp_pending_slot);
+  TEST_ASSERT_NOT_EQUAL(0, second->udp_pending_slot);
+  TEST_ASSERT_EQUAL_UINT32(2, turn_udp_pending_count());
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_reserve(&first_source, 2, 1));
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_reserve(&second_source, 2, 1));
+
+  close_ioa_socket(first);
+  TEST_ASSERT_EQUAL_UINT32(1, turn_udp_pending_count());
+  uint32_t recovered_first = turn_udp_pending_reserve(&first_source, 2, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered_first);
+  turn_udp_pending_release(&recovered_first);
+  close_ioa_socket(second);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  uint32_t recovered_second = turn_udp_pending_reserve(&second_source, 2, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered_second);
+  turn_udp_pending_release(&recovered_second);
+  free(e);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_detach_moves_pending_udp_slot);
+  RUN_TEST(test_closing_all_pending_children_restores_every_source_budget);
   RUN_TEST(test_detach_new_fd_rejects_stale_child_ttl_tos_cache);
   RUN_TEST(test_detach_same_fd_preserves_ttl_tos_cache);
+  RUN_TEST(test_shared_relay_survives_peer_send_error_and_close_check);
   return UNITY_END();
 }

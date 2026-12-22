@@ -16,8 +16,21 @@ function(coturn_add_test name)
     set(COTURN_TEST_TARGETS ${COTURN_TEST_TARGETS} PARENT_SCOPE)
 endfunction()
 
+if(TARGET test_admin_realm)
+    target_link_libraries(test_admin_realm PRIVATE unity)
+    add_test(NAME test_admin_realm COMMAND test_admin_realm)
+    list(APPEND COTURN_TEST_TARGETS test_admin_realm)
+endif()
+
 coturn_add_test(test_ioaddr)
 coturn_add_test(test_stun_msg)
+
+# C++ wrapper over the STUN message API (src/client++/TurnMsgLib.h).
+add_executable(test_turnmsglib test_turnmsglib.cpp)
+target_include_directories(test_turnmsglib PRIVATE ../src/client++)
+target_link_libraries(test_turnmsglib PRIVATE turnclient unity)
+add_test(NAME test_turnmsglib COMMAND test_turnmsglib)
+list(APPEND COTURN_TEST_TARGETS test_turnmsglib)
 coturn_add_test(test_oauth_integrity)
 coturn_add_test(test_saslprep)
 coturn_add_test(test_stateless_nonce)
@@ -28,6 +41,10 @@ coturn_add_test(test_redis_conninfo ../src/apps/relay/dbdrivers/dbd_redis_connin
 coturn_add_test(test_log_min_level)
 coturn_add_test(test_ratelimit ../src/server/ns_turn_ratelimit.c)
 target_include_directories(test_ratelimit PRIVATE ../src/server ../src)
+
+coturn_add_test(test_udp_pending ../src/apps/relay/turn_udp_pending.c)
+target_include_directories(test_udp_pending PRIVATE ../src)
+target_link_libraries(test_udp_pending PRIVATE Threads::Threads)
 
 # DTLS half-open global + per-source caps. The accounting module is
 # self-contained, so compile it into the test binary.
@@ -75,7 +92,8 @@ target_include_directories(test_tcp_connection PRIVATE ../src/server ../src)
 find_package(OpenSSL QUIET)
 find_package(PkgConfig QUIET)
 pkg_check_modules(LIBEVENT QUIET libevent)
-coturn_add_test(test_alt_server_list test_alt_server_stubs.c)
+coturn_add_test(test_alt_server_list test_alt_server_stubs.c
+    ../src/server/ns_turn_maps.c ../src/apps/relay/turn_udp_pending.c)
 target_include_directories(test_alt_server_list PRIVATE
     ../src/server
     ../src/apps/common
@@ -95,7 +113,8 @@ set_tests_properties(test_alt_server_list PROPERTIES TIMEOUT 60)
 # so it can call the new-socket path, and stubs the rest of the relay. OpenSSL
 # and libevent satisfy the symbols the listener references directly.
 if(OPENSSL_FOUND AND LIBEVENT_FOUND)
-    coturn_add_test(test_dtls_listener_uaf test_dtls_listener_uaf_stubs.c)
+    coturn_add_test(test_dtls_listener_uaf test_dtls_listener_uaf_stubs.c
+        ../src/apps/relay/turn_udp_pending.c)
     target_include_directories(test_dtls_listener_uaf PRIVATE
         ../src/server
         ../src/apps/common
@@ -122,6 +141,7 @@ endif()
 # sibling server sources it needs are listed explicitly rather than linked from
 # libturn_server, which would define ns_turn_server.c twice.
 coturn_add_test(test_turn_server_send
+    ../src/apps/relay/turn_udp_pending.c
     test_turn_server_stubs.c
     ../src/server/ns_turn_allocation.c
     ../src/server/ns_turn_maps.c
@@ -168,7 +188,8 @@ if(OPENSSL_FOUND AND LIBEVENT_FOUND)
         test_detach_socket_ttl.c
         test_detach_socket_ttl_stubs.c
         ../src/apps/relay/ns_ioalib_engine_impl.c
-        ../src/apps/relay/turn_dtls_half_open.c)
+        ../src/apps/relay/turn_dtls_half_open.c
+        ../src/apps/relay/turn_udp_pending.c)
     target_include_directories(test_detach_socket_ttl PRIVATE
         ../src/apps/relay
         ../src/server
@@ -186,6 +207,26 @@ if(OPENSSL_FOUND AND LIBEVENT_FOUND)
         turnclient unity OpenSSL::SSL OpenSSL::Crypto ${LIBEVENT_LIBRARIES})
     add_test(NAME test_detach_socket_ttl COMMAND test_detach_socket_ttl)
     list(APPEND COTURN_TEST_TARGETS test_detach_socket_ttl)
+
+    add_executable(test_ioa_timer
+        test_ioa_timer.c
+        test_detach_socket_ttl_stubs.c
+        ../src/apps/relay/ns_ioalib_engine_impl.c
+        ../src/apps/relay/turn_dtls_half_open.c
+        ../src/apps/relay/turn_udp_pending.c)
+    target_include_directories(test_ioa_timer PRIVATE
+        ../src/apps/relay ../src/server ../src/apps/common ../src ../src/client
+        ${OPENSSL_INCLUDE_DIR} ${LIBEVENT_INCLUDE_DIRS})
+    target_compile_definitions(test_ioa_timer PRIVATE
+        TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_PROMETHEUS
+        TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+        _FILE_OFFSET_BITS=64
+        event_new=test_event_new event_add=test_event_add event_free=test_event_free)
+    target_link_directories(test_ioa_timer PRIVATE ${LIBEVENT_LIBRARY_DIRS})
+    target_link_libraries(test_ioa_timer PRIVATE
+        turnclient unity OpenSSL::SSL OpenSSL::Crypto ${LIBEVENT_LIBRARIES})
+    add_test(NAME test_ioa_timer COMMAND test_ioa_timer)
+    list(APPEND COTURN_TEST_TARGETS test_ioa_timer)
 else()
     message(STATUS "OpenSSL/libevent not found; skipping test_detach_socket_ttl")
 endif()
@@ -195,7 +236,8 @@ endif()
 if(OPENSSL_FOUND AND LIBEVENT_FOUND)
     coturn_add_test(test_session_traffic
         test_session_traffic_stubs.c
-        ../src/apps/relay/turn_dtls_half_open.c)
+        ../src/apps/relay/turn_dtls_half_open.c
+        ../src/apps/relay/turn_udp_pending.c)
     target_include_directories(test_session_traffic PRIVATE
         ../src/server ../src/apps/common ../src ../src/client
         ${OPENSSL_INCLUDE_DIR} ${LIBEVENT_INCLUDE_DIRS})
@@ -267,6 +309,7 @@ if(LIBPQ_INCLUDE_DIR)
         _FILE_OFFSET_BITS=64)
     target_link_libraries(test_pgsql_dbd PRIVATE turnclient unity)
     add_test(NAME test_pgsql_dbd COMMAND test_pgsql_dbd)
+    set_tests_properties(test_pgsql_dbd PROPERTIES FAIL_REGULAR_EXPRESSION "DBMARK|TAILMARK")
     list(APPEND COTURN_TEST_TARGETS test_pgsql_dbd)
 else()
     message(STATUS "libpq headers not found; skipping test_pgsql_dbd")
@@ -306,12 +349,13 @@ if(MYSQL_INCLUDE_DIR)
         target_link_libraries(test_mysql_dbd PRIVATE OpenSSL::Crypto)
     endif()
     add_test(NAME test_mysql_dbd COMMAND test_mysql_dbd)
+    set_tests_properties(test_mysql_dbd PROPERTIES FAIL_REGULAR_EXPRESSION "DBMARK|TAILMARK")
     list(APPEND COTURN_TEST_TARGETS test_mysql_dbd)
 else()
     message(STATUS "MySQL headers not found; skipping test_mysql_dbd")
 endif()
 
-# Redis format-string-injection regression test (GHSA-4g7c-p5wg-j4hp).
+# Redis format-string injection regression test.
 # Compiles the real hiredis_libevent2.c (included by the test) with a capturing
 # redisAsyncCommand() stub and asserts attacker-controlled USERNAME/REALM never
 # enter the Redis command format string. Needs only the hiredis + libevent
@@ -368,6 +412,23 @@ find_package(Threads REQUIRED)
 target_link_libraries(test_prometheus PRIVATE unity Threads::Threads)
 add_test(NAME test_prometheus COMMAND test_prometheus)
 list(APPEND COTURN_TEST_TARGETS test_prometheus)
+
+if(TARGET turnserver AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME test_udp_to_tcp_write_limit COMMAND ${CMAKE_COMMAND}
+        "-Dserver=$<TARGET_FILE:turnserver>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test_udp_to_tcp_write_limit.cmake")
+    list(APPEND COTURN_TEST_TARGETS turnserver)
+endif()
+
+if(TARGET turnadmin AND NOT CMAKE_CROSSCOMPILING)
+    get_target_property(db_definitions turnserver COMPILE_DEFINITIONS)
+    add_test(NAME test_db_diagnostics COMMAND ${CMAKE_COMMAND}
+        "-Dserver=$<TARGET_FILE:turnserver>"
+        "-Dadmin=$<TARGET_FILE_DIR:turnserver>/turnadmin${CMAKE_EXECUTABLE_SUFFIX}"
+        "-Ddisabled=${db_definitions}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/test_db_diagnostics.cmake")
+    list(APPEND COTURN_TEST_TARGETS turnadmin)
+endif()
 
 add_custom_target(check
     COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure

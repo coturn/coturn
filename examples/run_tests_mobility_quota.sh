@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Mobility quota-bypass regression test (GHSA-f6hc-79w3-p8pq).
+# Mobility quota bypass regression test.
 #
 # Starts the server with --mobility and strict --user-quota=1 --total-quota=1 on
 # a small relay-port pool, then drives examples/scripts/mobility_quota_flood.py.
@@ -27,8 +27,8 @@ cleanup() {
 trap cleanup EXIT
 
 # Detect cmake build and adjust path.
-BINDIR="../bin"
-if [ ! -f $BINDIR/turnserver ]; then
+BINDIR="${BINDIR:-../bin}"
+if [ ! -f "$BINDIR/turnserver" ]; then
     BINDIR="../build/bin"
 fi
 

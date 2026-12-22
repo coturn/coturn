@@ -159,8 +159,9 @@ realm_params_t *get_realm(char *name) {
       unlock_realms();
       return (realm_params_t *)value;
     } else {
-      realm_params_t *ret = (realm_params_t *)turn_malloc(sizeof(realm_params_t));
-      memcpy(ret, default_realm_params_ptr, sizeof(realm_params_t));
+      /* Inherit limits, never live allocation counts or the default-realm flag. */
+      realm_params_t *ret = (realm_params_t *)turn_calloc(1, sizeof(*ret));
+      ret->options = default_realm_params_ptr->options;
       STRCPY(ret->options.name, name);
       value = (ur_string_map_value_type)ret;
       ur_string_map_put(realms, key, value);
@@ -684,10 +685,22 @@ uint8_t *start_user_check(turnserver_id id, turn_credential_type ct, int in_oaut
   return NULL;
 }
 
-int check_new_allocation_quota(uint8_t *user, int oauth, uint8_t *realm) {
+/* The OAuth token carries no user identity, and this implementation resolves the
+ * oauth_key row by USERNAME, so the key id is the only per-client identity we have. */
+static uint8_t *get_quota_username(uint8_t *user, bool oauth) {
+  if (!user || !user[0]) {
+    return (uint8_t *)turn_strdup("");
+  }
+  if (oauth) {
+    return (uint8_t *)turn_strdup((char *)user);
+  }
+  return (uint8_t *)get_real_username((char *)user);
+}
+
+int check_new_allocation_quota(uint8_t *user, bool oauth, uint8_t *realm) {
   int ret = 0;
   if (user || oauth) {
-    uint8_t *username = oauth ? (uint8_t *)turn_strdup("") : (uint8_t *)get_real_username((char *)user);
+    uint8_t *username = get_quota_username(user, oauth);
     realm_params_t *rp = get_realm((char *)realm);
     /* Snapshot the realm quota configuration under the realms lock. These
      * fields are written by reread_realms()/change_*_quota() while holding
@@ -725,9 +738,9 @@ int check_new_allocation_quota(uint8_t *user, int oauth, uint8_t *realm) {
   return ret;
 }
 
-void release_allocation_quota(uint8_t *user, int oauth, uint8_t *realm) {
-  if (user) {
-    uint8_t *username = oauth ? (uint8_t *)turn_strdup("") : (uint8_t *)get_real_username((char *)user);
+void release_allocation_quota(uint8_t *user, bool oauth, uint8_t *realm) {
+  if (user || oauth) {
+    uint8_t *username = get_quota_username(user, oauth);
     realm_params_t *rp = get_realm((char *)realm);
     ur_string_map_lock(rp->status.alloc_counters);
     if (username[0]) {
@@ -1291,6 +1304,29 @@ void update_white_and_black_lists(void) {
 
 /////////////// add ACL record ///////////////////
 
+static void append_ip_range(ip_range_list_t *list, const char *range, const char *realm, ioa_addr *min, ioa_addr *max) {
+  ++(list->ranges_number);
+  list->rs = (ip_range_t *)turn_realloc(list->rs, sizeof(ip_range_t) * list->ranges_number);
+  STRCPY(list->rs[list->ranges_number - 1].str, range);
+  if (realm) {
+    STRCPY(list->rs[list->ranges_number - 1].realm, realm);
+  } else {
+    list->rs[list->ranges_number - 1].realm[0] = 0;
+  }
+  ioa_addr_range_set(&list->rs[list->ranges_number - 1].enc, min, max);
+}
+
+/* A candidate extracted from a malformed connection string may contain credentials.
+ * Resolve a single hostname (including hyphens) without logging or displaying it. */
+int add_db_host_to_deny_list(const char *host, ip_range_list_t *list) {
+  ioa_addr addr = {0};
+  if (make_ioa_addr_quiet((const uint8_t *)host, 0, &addr) < 0) {
+    return -1;
+  }
+  append_ip_range(list, "database backend", NULL, &addr, &addr);
+  return 0;
+}
+
 int add_ip_list_range(const char *range0, const char *realm, ip_range_list_t *list) {
   char *range = turn_strdup(range0);
 
@@ -1323,17 +1359,8 @@ int add_ip_list_range(const char *range0, const char *realm, ip_range_list_t *li
     *separator = '-';
   }
 
-  ++(list->ranges_number);
-  list->rs = (ip_range_t *)turn_realloc(list->rs, sizeof(ip_range_t) * list->ranges_number);
-  STRCPY(list->rs[list->ranges_number - 1].str, range);
-  if (realm) {
-    STRCPY(list->rs[list->ranges_number - 1].realm, realm);
-  } else {
-    list->rs[list->ranges_number - 1].realm[0] = 0;
-  }
+  append_ip_range(list, range, realm, &min, &max);
   free(range);
-  ioa_addr_range_set(&(list->rs[list->ranges_number - 1].enc), &min, &max);
-
   return 0;
 }
 

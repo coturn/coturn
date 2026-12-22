@@ -94,16 +94,31 @@ the timestamp, recompute the MAC, check the age against the nonce lifetime -
    `ctime`). The session's stale-nonce expiry is then anchored to the
    nonce's real issue time. Without the flag a fresh session rejects any
    presented nonce with `438 Wrong nonce`.
-3. **Challenge-session teardown**: a UDP session whose response was only an
-   auth challenge (401/438) and that has no allocation is torn down
-   immediately after the response is written, instead of lingering for the
-   60s to-be-allocated timeout. This still covers every session-path
-   challenge — a stale nonce on an established client, TLS/DTLS clients, a
-   nonce that verifies but whose credentials do not.
+3. **Temporary UDP session cleanup** runs after request processing and
+   asynchronous authentication completion in every credential mode. Once
+   processing finishes, a plain UDP session survives only for a valid
+   allocation, a pending credential lookup, a stateful nonce retry or a
+   mobility transition. This includes cleanup after silent drops and replies
+   that required relay-side processing. Stateless challenges need no retry
+   state. Established allocations keep their normal lifetime.
 
-The result: an unauthenticated flood allocates nothing at all, whether or not
-it carries a MESSAGE-INTEGRITY attribute. Only a source that echoes back a
-nonce this server issued to it gets a session.
+## Temporary UDP session limits
+
+Before creating a plain UDP child socket, the listener reserves capacity
+across all relay threads. The default limits are 2,048 pending sessions
+per process (`--udp-pending-session-limit`) and 64 per IPv4 address or
+IPv6 /64 (`--udp-pending-session-per-source`). Both accept positive integers.
+IPv4-mapped addresses share the IPv4 limit. Colliding sources share a
+fixed hash bucket. Account for clients behind a common NAT when sizing
+the source limit.
+
+At capacity the listener silently drops requests needing a new child.
+Stateless replies and established sessions remain available. Pending
+authentication and challenge retries have at most 15 seconds from session
+creation, subject to shorter watchdog settings. Retransmissions do not
+extend this deadline. A mobility handoff carries its reservation until
+promotion or close and uses the existing mobility transition deadline.
+Allocation quotas and DTLS handshake limits remain separate.
 
 ## Wire compatibility
 
@@ -128,10 +143,7 @@ The mode is designed to be invisible to clients:
   **CONNECTION-BIND**, which `handle_turn_connection_bind()` rejects on a
   datagram socket before reading any attribute (`400`), and a **ticketless
   REFRESH under `--mobility`**, which reaches `437 Invalid allocation` when the
-  source has no allocation. Both matter because neither reply is a `401`/`438`,
-  so neither qualifies for the challenge-session teardown — before this, each
-  such packet from a fresh source held a session for the full 60s
-  to-be-allocated timeout. The REFRESH shortcut is taken only when no attribute
+  source has no allocation. The REFRESH shortcut is taken only when no attribute
   could steer the reply elsewhere: a MOBILITY-TICKET (the actual resume path),
   a malformed LIFETIME (`400`), an address-family attribute (`443`), or any
   comprehension-required attribute the handler does not know (`420`) all fall
@@ -182,7 +194,7 @@ Operational notes:
   credentials: forging nonces never authenticates anyone (MESSAGE-INTEGRITY
   is still verified), it only lets spoofed traffic reach the credential
   lookup again - roughly the pre-feature load, with memory still bounded by
-  the challenge-session teardown. Still, prefer the config file over the
+  temporary UDP session limits. Still, prefer the config file over the
   command line, where the secret is visible in the process list.
 - **Clocks must agree.** Cross-instance validation compares the nonce's
   embedded issue time against the validating server's clock; keep the fleet
@@ -209,7 +221,7 @@ Operational notes:
 - **BINDING does not use this path.** BINDING is answerable without
   authentication and is short-circuited by its own listener fast path, which
   is independent of this option. `--secure-stun` BINDING challenges benefit
-  from the challenge-session teardown, but not from the nonce fast path.
+  from temporary UDP session cleanup, but not from the nonce fast path.
 - **TCP/TLS are unchanged.** Those transports cannot be source-spoofed and
   already pin a connection per client; sessions there keep stock behavior
   (the derived nonce is used, which is harmless).

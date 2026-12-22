@@ -53,6 +53,8 @@ set(HEADER_FILES
     ns_sm.h
     turn_ports.h
     turn_dtls_half_open.h
+    turn_udp_pending.h
+    turn_pending_source.h
     userdb.h
     mp_peer_table.h
     dbdrivers/dbdriver.h
@@ -69,6 +71,7 @@ set(SOURCE_FILES
     dtls_listener.c
     ns_ioalib_engine_impl.c
     turn_dtls_half_open.c
+    turn_udp_pending.c
     mp_peer_table.c
     turn_ports.c
     http_server.c
@@ -192,6 +195,17 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE ${turnserver_DEFINED})
 set_target_properties(${PROJECT_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
     )
+
+# The admin test includes turn_admin_server.c to exercise its static dispatcher
+# with fake I/O. Link the remaining relay code with the same optional drivers.
+if(BUILD_TESTING)
+    set(admin_test_sources ${SOURCE_FILES})
+    list(REMOVE_ITEM admin_test_sources turn_admin_server.c)
+    add_executable(test_admin_realm ${CMAKE_SOURCE_DIR}/tests/test_admin_realm.c ${admin_test_sources})
+    target_compile_definitions(test_admin_realm PRIVATE ${turnserver_DEFINED} main=turnserver_main)
+    target_include_directories(test_admin_realm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${turnserver_include_dirs})
+    target_link_libraries(test_admin_realm PRIVATE turn_server ${turnserver_LIBS})
+endif()
 
 INSTALL(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"

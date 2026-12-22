@@ -144,14 +144,20 @@ static void maybe_add_software_attribute(turn_turnserver *server, ioa_network_bu
 }
 
 /* An OAuth session is keyed by its token's 160-bit mac_key; get_user_key() rejects any other length. */
-static size_t turn_session_hmackey_size(const turn_turnserver *server, const ts_ur_super_session *ss) {
-  if (ss->oauth) {
+static size_t turn_auth_hmackey_size(const turn_turnserver *server, bool oauth) {
+  if (oauth) {
     return turn_oauth_hmackey_size(SHA1SIZEBYTES, SHATYPE_DEFAULT,
                                    server->oauth_legacy_mac_key && *(server->oauth_legacy_mac_key));
   }
   return get_hmackey_size(SHATYPE_DEFAULT);
 }
 
+static size_t turn_session_hmackey_size(const turn_turnserver *server, const ts_ur_super_session *ss) {
+  return turn_auth_hmackey_size(server, ss->oauth);
+}
+
+/* Upper bound for temporary UDP state, also honoring shorter configured watchdogs. */
+#define TURN_UDP_PENDING_TIMEOUT 15
 int TURN_MAX_ALLOCATE_TIMEOUT = 60;
 int TURN_MAX_ALLOCATE_TIMEOUT_STUN_ONLY = 3;
 int TURN_DTLS_HALF_OPEN_TIMEOUT = 10;
@@ -247,36 +253,31 @@ turn_time_t get_turn_server_time(turn_turnserver *server) {
 
 /////////////////// quota //////////////////////
 
-static int inc_quota(ts_ur_super_session *ss, uint8_t *username) {
-  if (ss && !(ss->quota_used) && ss->server && ((turn_turnserver *)ss->server)->chquotacb && username) {
-
-    if (((turn_turnserver *)ss->server)->ct == TURN_CREDENTIALS_LONG_TERM) {
-      if (!(ss->origin_set)) {
-        return -1;
-      }
-    }
-
-    if ((((turn_turnserver *)ss->server)->chquotacb)(username, ss->oauth, (uint8_t *)ss->realm_options.name) < 0) {
-
-      return -1;
-
-    } else {
-
-      STRCPY(ss->username, username);
-
-      ss->quota_used = 1;
-    }
+static bool quota_acquire(ts_ur_super_session *ss, uint8_t *username) {
+  turn_turnserver *server = ss->server;
+  allocation_quota_t *q = &ss->quota;
+  if (q->charged || !server->chquotacb) {
+    return true;
   }
-
-  return 0;
+  if (server->ct == TURN_CREDENTIALS_LONG_TERM && !ss->origin_set) {
+    return false;
+  }
+  if (server->chquotacb(username, ss->oauth, (uint8_t *)ss->realm_options.name) < 0) {
+    return false;
+  }
+  STRCPY(q->username, username);
+  STRCPY(q->realm, ss->realm_options.name);
+  q->oauth = ss->oauth;
+  q->charged = true;
+  return true;
 }
 
-static void dec_quota(ts_ur_super_session *ss) {
-  if (ss && ss->quota_used && ss->server && ((turn_turnserver *)ss->server)->raqcb) {
-
-    ss->quota_used = 0;
-
-    (((turn_turnserver *)ss->server)->raqcb)(ss->username, ss->oauth, (uint8_t *)ss->realm_options.name);
+static void quota_release(ts_ur_super_session *ss) {
+  turn_turnserver *server = ss->server;
+  allocation_quota_t *q = &ss->quota;
+  if (q->charged && server->raqcb) {
+    q->charged = false;
+    server->raqcb(q->username, q->oauth, q->realm);
   }
 }
 
@@ -576,7 +577,7 @@ int turn_session_info_copy_from(struct turn_session_info *tsi, ts_ur_super_sessi
     tsi->id = ss->id;
     tsi->bps = ss->bps;
     tsi->start_time = ss->start_time;
-    tsi->valid = is_allocation_valid(&(ss->alloc)) && !(ss->to_be_closed) && (ss->quota_used);
+    tsi->valid = is_allocation_valid(&(ss->alloc)) && !(ss->to_be_closed) && (ss->quota.charged);
     if (tsi->valid) {
       if (ss->alloc.relay_sessions[ALLOC_IPV4_INDEX].s) {
         tsi->expiration_time = ss->alloc.relay_sessions[ALLOC_IPV4_INDEX].expiration_time;
@@ -896,10 +897,23 @@ static ts_ur_super_session *get_session_from_map(turn_turnserver *server, turnse
   return ss;
 }
 
-void turn_cancel_session(turn_turnserver *server, turnsession_id sid) {
+/* Check ownership on the relay thread. The admin session list is an asynchronous snapshot. */
+static bool can_cancel_session(const ts_ur_super_session *ts, const admin_authorization_t *auth) {
+  if (!auth) {
+    return false;
+  }
+  if (auth->scope == ADMIN_SCOPE_GLOBAL) {
+    return true;
+  }
+  return auth->scope == ADMIN_SCOPE_REALM && auth->realm[0] && is_allocation_valid(&ts->alloc) && !ts->to_be_closed &&
+         ts->quota.charged && !strcmp(auth->realm, (const char *)ts->quota.realm) &&
+         !strcmp(auth->realm, ts->realm_options.name);
+}
+
+void turn_cancel_session(turn_turnserver *server, turnsession_id sid, const admin_authorization_t *auth) {
   if (server) {
     ts_ur_super_session *ts = get_session_from_map(server, sid);
-    if (ts) {
+    if (ts && can_cancel_session(ts, auth)) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Session to be forcefully canceled (session %018llu)\n",
                     (unsigned long long)sid);
       shutdown_client_connection(server, ts, 0, "Forceful shutdown");
@@ -1438,6 +1452,17 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
         *reason = (const uint8_t *)"Request parameters are incompatible with TCP transport";
       }
 
+    } else if (server->is_draining) {
+      *err_code = 403;
+      *reason = (const uint8_t *)"Server is draining, then will shutdown, please try another server";
+    } else if (af4 && af6 && server->external_ip_set) {
+      /* RFC 8656 section 7.2: address rewriting prevents a dual allocation,
+       * but neither family is unsupported. Return 508 instead of 440. */
+      *err_code = 508;
+      *reason = (const uint8_t *)"Dual allocation cannot be supported in the current server configuration";
+    } else if (af4 && af6 && even_port > 0) {
+      *err_code = 400;
+      *reason = (const uint8_t *)"Even Port cannot be used with Dual Allocation";
     } else {
 
       if (*(server->mobility)) {
@@ -1450,12 +1475,15 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
           stun_adjust_allocate_lifetime(lifetime, *(server->max_allocate_lifetime), oauth_remaining_lifetime(ss));
       uint64_t out_reservation_token = 0;
 
-      if (inc_quota(ss, username) < 0) {
+      const bool had_quota = ss->quota.charged;
+      const bool had_bps = ss->bps != 0;
+      if (!quota_acquire(ss, username)) {
 
         *err_code = 486;
 
       } else {
 
+        STRCPY(ss->username, username);
         if (server->allocate_bps_func) {
           max_bps = ss->realm_options.perf_options.max_bps;
           if (max_bps && (!bps || (bps && (bps > max_bps)))) {
@@ -1475,31 +1503,6 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
         }
         if (af6) {
           af6 = STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV6;
-        }
-
-        if (af4 && af6) {
-          if (server->external_ip_set) {
-            /* RFC 8656 par. 7.2: both families are supported here, the server
-             * just cannot do a dual allocation with a rewritten external
-             * address -- 508 (Insufficient Capacity), not 440, so clients do
-             * not conclude the server lacks an address family entirely. */
-            *err_code = 508;
-            *reason = (const uint8_t *)"Dual allocation cannot be supported in the current server configuration";
-          }
-          if (even_port > 0) {
-            /* Unreachable backstop: the attribute loop above already rejects
-             * ADDITIONAL-ADDRESS-FAMILY + EVEN-PORT in both orderings. Kept
-             * with the same 400 the loop uses (malformed combination). */
-            *err_code = 400;
-            *reason = (const uint8_t *)"Even Port cannot be used with Dual Allocation";
-          }
-        }
-
-        if (server->is_draining) {
-          // Don't allow new allocations if we are draining
-          *err_code = 403; // 403 (Forbidden): RFC8656 - The request is valid, but the server is refusing to perform it,
-                           // likely due to administrative restrictions....
-          *reason = (const uint8_t *)"Server is draining, then will shutdown, please try another server";
         }
 
         if (!(*err_code)) {
@@ -1532,7 +1535,6 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
                 create_relay_connection(server, ss, lifetime, af6, transport, even_port, in_reservation_token,
                                         &out_reservation_token, err_code, reason, tcp_peer_accept_connection);
             if (af6res < 0) {
-              set_relay_session_failure(alloc, AF_INET6);
               if (!(*err_code)) {
                 *err_code = 437;
               }
@@ -1542,7 +1544,6 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
                 create_relay_connection(server, ss, lifetime, af4, transport, even_port, in_reservation_token,
                                         &out_reservation_token, err_code, reason, tcp_peer_accept_connection);
             if (af4res < 0) {
-              set_relay_session_failure(alloc, AF_INET);
               if (!(*err_code)) {
                 *err_code = 437;
               }
@@ -1555,7 +1556,6 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
                   create_relay_connection(server, ss, lifetime, af4, transport, even_port, in_reservation_token,
                                           &out_reservation_token, &err_code4, &reason4, tcp_peer_accept_connection);
               if (af4res < 0) {
-                set_relay_session_failure(alloc, AF_INET);
                 if (!err_code4) {
                   err_code4 = 440;
                 }
@@ -1566,7 +1566,6 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
                   create_relay_connection(server, ss, lifetime, af6, transport, even_port, in_reservation_token,
                                           &out_reservation_token, &err_code6, &reason6, tcp_peer_accept_connection);
               if (af6res < 0) {
-                set_relay_session_failure(alloc, AF_INET6);
                 if (!err_code6) {
                   err_code6 = 440;
                 }
@@ -1583,18 +1582,37 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
               } else {
                 *err_code = err_code4;
               }
+            } else if (err_code4 || err_code6) {
+              /* Only partial success needs a placeholder on retransmit. */
+              set_relay_session_failure(alloc, err_code4 ? AF_INET : AF_INET6);
             }
           }
         }
 
         if (*err_code) {
 
+          /* Roll back only this attempt. A successful single-family fallback
+           * in a dual allocation reaches the success branch below. */
+          if (!had_bps) {
+            dec_bps(ss);
+          }
+          if (!had_quota) {
+            quota_release(ss);
+          }
           if (!(*reason)) {
             *reason = (const uint8_t *)"Cannot create relay endpoint(s)";
           }
 
         } else {
 
+          if (get_ioa_socket_type(ss->client_socket) == UDP_SOCKET) {
+            /* Restore the normal recurring watchdog interval on promotion. */
+            if (TURN_MAX_ALLOCATE_TIMEOUT > TURN_UDP_PENDING_TIMEOUT) {
+              turn_session_refresh_to_be_allocated_timeout(ss);
+            }
+            ss->udp_challenge_pending = false;
+            turn_udp_pending_release(&ss->client_socket->udp_pending_slot);
+          }
           set_allocation_valid(alloc, 1);
 
           stun_tid_cpy(&(alloc->tid), tid);
@@ -1675,18 +1693,12 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
   return 0;
 }
 
-/* Copy orig_ss's auth context onto ss. acquire_quota controls whether ss takes
- * an allocation quota unit under the copied identity: pass true when ss is the
- * session that will own the allocation, false when orig_ss already holds the
- * allocation's single quota unit (a mobility resume, where ss is only the
- * temporary resuming session and must not be charged a second time). In both
- * cases any stale charge ss held under its previous identity is released first. */
-static void copy_auth_parameters(ts_ur_super_session *orig_ss, ts_ur_super_session *ss, bool acquire_quota) {
+/* A mobility handoff can update credentials. The allocation retains its
+ * original realm and quota charge even when the OAuth key id changes. */
+static void copy_auth_parameters(ts_ur_super_session *orig_ss, ts_ur_super_session *ss) {
   if (orig_ss && ss) {
-    dec_quota(ss);
     memcpy(ss->nonce, orig_ss->nonce, sizeof(ss->nonce));
     ss->nonce_expiration_time = orig_ss->nonce_expiration_time;
-    memcpy(&(ss->realm_options), &(orig_ss->realm_options), sizeof(ss->realm_options));
     memcpy(ss->username, orig_ss->username, sizeof(ss->username));
     ss->hmackey_set = orig_ss->hmackey_set;
     memcpy(ss->hmackey, orig_ss->hmackey, sizeof(ss->hmackey));
@@ -1695,9 +1707,6 @@ static void copy_auth_parameters(ts_ur_super_session *orig_ss, ts_ur_super_sessi
     ss->origin_set = orig_ss->origin_set;
     memcpy(ss->pwd, orig_ss->pwd, sizeof(ss->pwd));
     ss->oauth_expiration_time = orig_ss->oauth_expiration_time;
-    if (acquire_quota) {
-      inc_quota(ss, ss->username);
-    }
   }
 }
 
@@ -1796,13 +1805,14 @@ static ts_ur_super_session *mobile_complete_transition(turn_turnserver *server, 
     return NULL;
   }
 
+  turn_udp_pending_release(&s->udp_pending_slot);
+
   /* Carry the resuming session's (refreshed) auth context onto the allocation
    * session; both hold the same owner credentials after the resume. The
-   * allocation's single quota unit stays on the surviving session (acquire_quota
-   * re-checks it under the refreshed identity); the pending session was never
-   * separately charged, so its teardown below releases nothing. */
+   * allocation's quota charge stays with this session under the identity that
+   * took it, so a rotated OAuth key id is never re-charged here. */
   if (pending_ss->hmackey_set) {
-    copy_auth_parameters(pending_ss, orig_ss, true);
+    copy_auth_parameters(pending_ss, orig_ss);
   }
 
   TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO,
@@ -1816,10 +1826,7 @@ static ts_ur_super_session *mobile_complete_transition(turn_turnserver *server, 
  * allocation on the original/old path and reap the pending session. */
 static void mobile_abort_transition(turn_turnserver *server, ts_ur_super_session *orig_ss) {
   ts_ur_super_session *pending_ss = get_session_from_map(server, orig_ss->mobile_pending_resume);
-  orig_ss->mobile_pending_resume = 0;
-  orig_ss->mobile_transition_deadline = 0;
   if (pending_ss && pending_ss->mobile_resume_target == orig_ss->id) {
-    pending_ss->mobile_resume_target = 0;
     pending_ss->to_be_closed = true;
     /* An abandoned pending client may sit idle forever (it never sends on the new
      * path), and to_be_closed is only observed when a packet next arrives on the
@@ -1827,10 +1834,19 @@ static void mobile_abort_transition(turn_turnserver *server, ts_ur_super_session
      * transition opened, so re-arm it to reap the session from timer context. This
      * only schedules a timer, so it is safe during the map-iterating sweep (the
      * shutdown happens later, from the timer handler, not here). */
-    IOA_EVENT_DEL(pending_ss->to_be_allocated_timeout_ev);
-    pending_ss->to_be_allocated_timeout_ev =
+    ioa_timer_handle reap_timer =
         set_ioa_timer(server->e, 1, 0, client_to_be_allocated_timeout_handler, pending_ss, 0, "mobile_pending_reap");
+    if (!reap_timer) {
+      /* Keep the expired link so the next sweep can retry. Otherwise an idle
+       * pending socket has neither a watchdog nor a reachable transition. */
+      return;
+    }
+    IOA_EVENT_DEL(pending_ss->to_be_allocated_timeout_ev);
+    pending_ss->to_be_allocated_timeout_ev = reap_timer;
+    pending_ss->mobile_resume_target = 0;
   }
+  orig_ss->mobile_pending_resume = 0;
+  orig_ss->mobile_transition_deadline = 0;
 }
 
 static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss, stun_tid *tid, int *resp_constructed,
@@ -2014,8 +2030,6 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
             *reason = (const uint8_t *)"Software error: invalid mobile client socket (new)";
           } else {
 
-            get_realm_options_by_name(orig_ss->realm_options.name, &(ss->realm_options));
-
             // Check security:
             int postpone_reply = 0;
 
@@ -2026,12 +2040,13 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
             // key. Gating this on the resuming session being unauthenticated let
             // an already-authenticated session be validated against its own
             // credentials rather than the resumed allocation's owner.
-            // acquire_quota=false: orig_ss keeps holding the allocation's single
-            // quota unit for the whole mobility grace period, so charging this
-            // temporary resuming session too would double-count and reject
-            // legitimate resumes under --user-quota / --total-quota.
+            // The allocation keeps its single quota unit through the mobility
+            // grace period, so drop any charge this resuming session holds and
+            // do not charge it again.
             if (!oauth_lookup_matches_request(ss, tid, in_buffer->nbh)) {
-              copy_auth_parameters(orig_ss, ss, false);
+              quota_release(ss);
+              ss->realm_options = orig_ss->realm_options;
+              copy_auth_parameters(orig_ss, ss);
             }
 
             if (check_stun_auth(server, ss, tid, resp_constructed, err_code, reason, in_buffer, nbh,
@@ -2042,7 +2057,7 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
             }
 
             if (postpone_reply) {
-
+              ss->udp_auth_pending = get_ioa_socket_type(ss->client_socket) == UDP_SOCKET;
               *no_response = 1;
 
             } else if (!(*err_code)) {
@@ -3342,7 +3357,7 @@ static int handle_turn_send(turn_turnserver *server, ts_ur_super_session *ss, in
 
       *err_code = 420;
 
-    } else if (!addr_any(&peer_addr) && len >= 0) {
+    } else if (!addr_any(&peer_addr) && addr_get_port(&peer_addr) != 0 && len >= 0) {
 
       turn_permission_info *tinfo = NULL;
 
@@ -3612,6 +3627,52 @@ static int create_challenge_response(ts_ur_super_session *ss, stun_tid *tid, int
   return 0;
 }
 
+/* The OAuth lookup has already verified integrity. Sign the rejection with
+ * the presented key without installing it on the surviving allocation. */
+static void reject_wrong_realm(turn_turnserver *server, ts_ur_super_session *ss, ioa_network_buffer_handle request,
+                               uint16_t method, bool oauth, hmackey_t key, password_t pwd) {
+  ioa_network_buffer_handle reply = ioa_network_buffer_allocate(server->e);
+  if (!reply) {
+    return;
+  }
+  stun_tid tid;
+  const uint8_t *data = ioa_network_buffer_data(request);
+  size_t len = ioa_network_buffer_get_size(request);
+  stun_tid_from_message_str(data, len, &tid);
+  const int error = method == STUN_METHOD_ALLOCATE ? 437 : 441;
+  uint8_t *buf = ioa_network_buffer_data(reply);
+  len = ioa_network_buffer_get_size(reply);
+  stun_init_error_response_str(method, buf, &len, error, NULL, &tid, server->include_reason_string);
+  ioa_network_buffer_set_size(reply, len);
+  maybe_add_software_attribute(server, reply);
+  len = ioa_network_buffer_get_size(reply);
+  if (!turn_attr_add_integrity_key_len_str(server->ct, buf, &len, key, turn_auth_hmackey_size(server, oauth), pwd,
+                                           SHATYPE_DEFAULT) ||
+      ((server->fingerprint || ss->enforce_fingerprints) && !stun_attr_add_fingerprint_str(buf, &len))) {
+    ioa_network_buffer_delete(server->e, reply);
+    return;
+  }
+  ioa_network_buffer_set_size(reply, len);
+  write_client_connection(server, ss, reply, TTL_IGNORE, TOS_IGNORE);
+}
+
+/* Decide after dispatch (including deferred authentication), when the reply
+ * has been sent or discarded. Only a concrete continuation needs this tuple. */
+static bool should_reap_unallocated_udp(const ts_ur_super_session *ss) {
+  return ss && ss->client_socket && !ss->to_be_closed && !ioa_socket_tobeclosed(ss->client_socket) &&
+         get_ioa_socket_type(ss->client_socket) == UDP_SOCKET && !is_allocation_valid(&ss->alloc) &&
+         !ss->udp_auth_pending && !ss->udp_challenge_pending && !ss->mobile_resume_target;
+}
+
+static void finish_client_input(ts_ur_super_session *ss) {
+  if (should_reap_unallocated_udp(ss)) {
+    ss->to_be_closed = true;
+  }
+  if (ss->to_be_closed && ss->client_socket) {
+    set_ioa_socket_tobeclosed(ss->client_socket);
+  }
+}
+
 static void resume_processing_after_username_check(int success, turn_key_lookup_result key_lookup, int oauth,
                                                    uint64_t oauth_expiration_time, hmackey_t hmackey, password_t pwd,
                                                    turn_turnserver *server, uint64_t ctxkey, ioa_net_data *in_buffer,
@@ -3621,8 +3682,7 @@ static void resume_processing_after_username_check(int success, turn_key_lookup_
 
     ts_ur_super_session *ss = get_session_from_map(server, (turnsession_id)ctxkey);
     if (ss && ss->client_socket) {
-      turn_turnserver *server = (turn_turnserver *)ss->server;
-
+      ss->udp_auth_pending = false;
       ss->key_lookup_result = success ? TURN_KEY_LOOKUP_OK : key_lookup;
 
       if (server->oauth) {
@@ -3636,26 +3696,36 @@ static void resume_processing_after_username_check(int success, turn_key_lookup_
         }
       }
 
-      if (success) {
-        memcpy(ss->hmackey, hmackey, sizeof(hmackey_t));
-        ss->hmackey_set = 1;
-        ss->oauth = oauth;
-        ss->oauth_expiration_time = oauth_expiration_time;
-        memcpy(ss->pwd, pwd, sizeof(password_t));
-        if (realm && realm[0] && strcmp((char *)realm, ss->realm_options.name)) {
-          dec_quota(ss);
-          get_realm_options_by_name((char *)realm, &(ss->realm_options));
-          inc_quota(ss, ss->username);
+      /* Only a new Allocate may select a realm from its OAuth key. A mobility
+       * Refresh runs on a temporary session already bound to the owner's realm. */
+      const bool different_realm = success && realm && realm[0] && strcmp((char *)realm, ss->realm_options.name);
+      const uint16_t method = different_realm ? stun_get_method_str(ioa_network_buffer_data(in_buffer->nbh),
+                                                                    ioa_network_buffer_get_size(in_buffer->nbh))
+                                              : 0;
+      if (different_realm && (method != STUN_METHOD_ALLOCATE || is_allocation_valid(&ss->alloc) || ss->quota.charged)) {
+        ss->oauth_lookup_done = false;
+        reject_wrong_realm(server, ss, in_buffer->nbh, method, oauth, hmackey, pwd);
+      } else {
+        if (success) {
+          memcpy(ss->hmackey, hmackey, sizeof(hmackey_t));
+          ss->hmackey_set = 1;
+          ss->oauth = oauth;
+          ss->oauth_expiration_time = oauth_expiration_time;
+          memcpy(ss->pwd, pwd, sizeof(password_t));
+          if (different_realm) {
+            get_realm_options_by_name((char *)realm, &ss->realm_options);
+          }
         }
+        read_client_connection(server, ss, in_buffer, 0, 0);
       }
 
-      read_client_connection(server, ss, in_buffer, 0, 0);
-
+      finish_client_input(ss);
       close_ioa_socket_after_processing_if_necessary(ss->client_socket);
-
-      ioa_network_buffer_delete(server->e, in_buffer->nbh);
-      in_buffer->nbh = NULL;
     }
+    /* The lookup owns the saved packet even if its session timed out while
+     * authentication was in flight. */
+    ioa_network_buffer_delete(server->e, in_buffer->nbh);
+    in_buffer->nbh = NULL;
   }
 }
 
@@ -3811,8 +3881,11 @@ static int check_stun_auth(turn_turnserver *server, ts_ur_super_session *ss, stu
   } else if (ss->username[0]) {
     if (strcmp((char *)ss->username, (char *)usname)) {
       if (ss->oauth) {
-        ss->hmackey_set = 0;
-        STRCPY(ss->username, usname);
+        /* Keep the current credentials until the token and its realm are verified. */
+        if (!server->oauth || (method != STUN_METHOD_ALLOCATE && method != STUN_METHOD_REFRESH)) {
+          ss->hmackey_set = 0;
+          STRCPY(ss->username, usname);
+        }
       } else {
         if (method == STUN_METHOD_ALLOCATE) {
           *err_code = 437;
@@ -3985,6 +4058,9 @@ static int check_stun_auth(turn_turnserver *server, ts_ur_super_session *ss, stu
     return create_challenge_response(ss, tid, resp_constructed, err_code, reason, nbh, method);
   }
 
+  if (ss->oauth && (method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH)) {
+    STRCPY(ss->username, usname);
+  }
   *message_integrity = 1;
 
   return 0;
@@ -4237,6 +4313,8 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
           check_stun_auth(server, ss, &tid, resp_constructed, &err_code, &reason, in_buffer, nbh, method,
                           &message_integrity, &postpone_reply, can_resume);
           if (postpone_reply) {
+            ss->udp_auth_pending =
+                get_ioa_socket_type(ss->client_socket) == UDP_SOCKET && !is_allocation_valid(&ss->alloc);
             no_response = 1;
           }
           /* Pin origin only after the request was authenticated (MESSAGE-INTEGRITY validated). */
@@ -4435,13 +4513,6 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
     }
     if (turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket), 401)) {
       no_response = 1;
-      /* Stateless-nonce mode: a suppressed challenge leaves nothing for this
-       * session to do — the client will retry and be re-challenged from
-       * scratch — so drop the session state right away instead of letting it
-       * sit out the to-be-allocated timeout. */
-      if (turn_server_stateless_nonce_enabled(server) && !is_allocation_valid(get_allocation_ss(ss))) {
-        ss->to_be_closed = true;
-      }
     } else if (server->unauthenticated_401_response_cb) {
       server->unauthenticated_401_response_cb();
     }
@@ -4485,17 +4556,12 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
     *resp_constructed = 0;
   }
 
-  /* Stateless-nonce mode: a UDP session that only carried an auth challenge
-   * holds no state the client's retry will need (the nonce is recomputable),
-   * so schedule it for teardown once the challenge has been written. This is
-   * what bounds memory under spoofed-source floods that carry a (garbage)
-   * MESSAGE-INTEGRITY and therefore bypass the listener fast path. Sessions
-   * with a live allocation (e.g. an established client answering a stale-nonce
-   * challenge) are never torn down here. */
-  if (((err_code == 401) || (err_code == 438)) && *resp_constructed && !no_response &&
-      turn_server_stateless_nonce_enabled(server) && (get_ioa_socket_type(ss->client_socket) == UDP_SOCKET) &&
-      !is_allocation_valid(get_allocation_ss(ss))) {
-    ss->close_after_auth_challenge = true;
+  /* A retry needs a stored nonce only if a stateful challenge was issued.
+   * Merely generating a nonce during validation does not justify retention. */
+  if (*resp_constructed && (err_code == 401 || err_code == 438) && ss->nonce[0] &&
+      !turn_server_stateless_nonce_enabled(server) && get_ioa_socket_type(ss->client_socket) == UDP_SOCKET &&
+      !is_allocation_valid(&ss->alloc)) {
+    ss->udp_challenge_pending = true;
   }
 
   return 0;
@@ -4742,7 +4808,7 @@ int shutdown_client_connection(turn_turnserver *server, ts_ur_super_session *ss,
 
   /* Final teardown: the allocation is gone, so release its quota and bandwidth
    * charge now (a first-stage mobility close returned above without releasing). */
-  dec_quota(ss);
+  quota_release(ss);
   dec_bps(ss);
 
   /* RFC 8016 mobility handoff: this session is being freed. If it is part of a
@@ -4757,13 +4823,15 @@ int shutdown_client_connection(turn_turnserver *server, ts_ur_super_session *ss,
     ss->mobile_resume_target = 0;
   }
   if (ss->mobile_pending_resume) {
-    ts_ur_super_session *pend = get_session_from_map(server, ss->mobile_pending_resume);
-    if (pend && pend->mobile_resume_target == ss->id) {
-      pend->mobile_resume_target = 0;
-      pend->to_be_closed = true;
-    }
+    /* Final teardown is outside the session-map sweep. Close the pending
+     * session now: it has no watchdog, and its original owner is going away. */
+    ts_ur_super_session *pending_ss = get_session_from_map(server, ss->mobile_pending_resume);
     ss->mobile_pending_resume = 0;
     ss->mobile_transition_deadline = 0;
+    if (pending_ss && pending_ss->mobile_resume_target == ss->id) {
+      pending_ss->mobile_resume_target = 0;
+      shutdown_client_connection(server, pending_ss, 1, "original allocation closed during mobility transition");
+    }
   }
 
   if (eve(server->verbose)) {
@@ -4844,6 +4912,8 @@ static void client_to_be_allocated_timeout_handler(ioa_engine_handle e, void *ar
   ioa_socket_handle s = ss->client_socket;
 
   if (!s || ioa_socket_tobeclosed(s)) {
+    to_close = 1;
+  } else if (get_ioa_socket_type(s) == UDP_SOCKET && !is_allocation_valid(&ss->alloc)) {
     to_close = 1;
   } else if (get_ioa_socket_app_type(s) == HTTPS_CLIENT_SOCKET) {
     ;
@@ -4952,7 +5022,10 @@ static void client_ss_allocation_timeout_handler(ioa_engine_handle e, void *arg)
   }
 
   if (!get_relay_socket(a, AF_INET) && !get_relay_socket(a, AF_INET6)) {
-    shutdown_client_connection(server, ss, 0, "allocation timeout");
+    /* The relay is gone: this is final allocation expiry, even for a mobile
+     * session. A first-stage mobility close would retain a dead allocation
+     * and leave its pending transition socket alive. */
+    shutdown_client_connection(server, ss, 1, "allocation timeout");
   }
 
   FUNCEND;
@@ -5259,11 +5332,6 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
 
       const int ret = write_client_connection(server, ss, nbh, TTL_IGNORE, TOS_IGNORE);
 
-      if (ss->close_after_auth_challenge) {
-        ss->close_after_auth_challenge = false;
-        ss->to_be_closed = true;
-      }
-
       FUNCEND;
       return ret;
     } else {
@@ -5382,14 +5450,14 @@ static int attach_socket_to_session(turn_turnserver *server, ioa_socket_handle s
 
     if (ss->client_socket != s) {
 
-      IOA_CLOSE_SOCKET(ss->client_socket);
-
-      ss->client_socket = s;
-
+      /* Keep the allocation on its old socket until the new one is ready.
+       * On failure the caller closes s and releases its pending slot. */
       if (register_callback_on_ioa_socket(server->e, s, IOA_EV_READ, client_input_handler, ss, 0) < 0) {
         return -1;
       }
 
+      IOA_CLOSE_SOCKET(ss->client_socket);
+      ss->client_socket = s;
       set_ioa_socket_session(s, ss);
     }
 
@@ -5398,33 +5466,6 @@ static int attach_socket_to_session(turn_turnserver *server, ioa_socket_handle s
 
   FUNCEND;
   return ret;
-}
-
-bool turn_should_reap_unallocated_noauth_udp(const turn_turnserver *server, const ts_ur_super_session *ss) {
-  if (!server || !ss || !ss->client_socket) {
-    return false;
-  }
-  /* A non-long-term UDP session stores no challenge nonce. If this first
-   * datagram did not create an allocation, the to-be-allocated watchdog would
-   * hold the session for TURN_MAX_ALLOCATE_TIMEOUT with nothing to resume. A
-   * mobility resume is the exception: the new 5-tuple stays linked to the
-   * allocation that still lives on the original session. */
-  if (ss->to_be_closed || ioa_socket_tobeclosed(ss->client_socket)) {
-    return false;
-  }
-  if (get_ioa_socket_type(ss->client_socket) != UDP_SOCKET) {
-    return false;
-  }
-  if (server->ct == TURN_CREDENTIALS_LONG_TERM) {
-    return false;
-  }
-  if (is_allocation_valid(&(ss->alloc))) {
-    return false;
-  }
-  if (ss->mobile_resume_target != 0) {
-    return false;
-  }
-  return true;
 }
 
 void turn_session_refresh_to_be_allocated_timeout(ts_ur_super_session *ss) {
@@ -5441,9 +5482,17 @@ void turn_session_refresh_to_be_allocated_timeout(ts_ur_super_session *ss) {
     at = TURN_MAX_ALLOCATE_TIMEOUT_STUN_ONLY;
   }
 
-  IOA_EVENT_DEL(ss->to_be_allocated_timeout_ev);
-  ss->to_be_allocated_timeout_ev = set_ioa_timer(server->e, at, 0, client_to_be_allocated_timeout_handler, ss, 1,
-                                                 "client_to_be_allocated_timeout_handler");
+  /* Keep the previous watchdog until its replacement is armed. */
+  ioa_timer_handle next = set_ioa_timer(server->e, at, 0, client_to_be_allocated_timeout_handler, ss, 1,
+                                        "client_to_be_allocated_timeout_handler");
+  if (next) {
+    IOA_EVENT_DEL(ss->to_be_allocated_timeout_ev);
+    ss->to_be_allocated_timeout_ev = next;
+  }
+}
+
+static int udp_pending_timeout(int configured) {
+  return configured > 0 && configured < TURN_UDP_PENDING_TIMEOUT ? configured : TURN_UDP_PENDING_TIMEOUT;
 }
 
 int open_client_connection_session(turn_turnserver *server, struct socket_message *sm) {
@@ -5467,6 +5516,7 @@ int open_client_connection_session(turn_turnserver *server, struct socket_messag
 
   set_ioa_socket_session(ss->client_socket, ss);
 
+  const bool udp = get_ioa_socket_type(ss->client_socket) == UDP_SOCKET;
   int at = TURN_MAX_ALLOCATE_TIMEOUT;
   if (*(server->stun_only)) {
     at = TURN_MAX_ALLOCATE_TIMEOUT_STUN_ONLY;
@@ -5474,18 +5524,23 @@ int open_client_connection_session(turn_turnserver *server, struct socket_messag
     at = TURN_DTLS_HALF_OPEN_TIMEOUT;
   }
 
-  IOA_EVENT_DEL(ss->to_be_allocated_timeout_ev);
+  if (udp) {
+    at = udp_pending_timeout(at);
+  }
   ss->to_be_allocated_timeout_ev = set_ioa_timer(server->e, at, 0, client_to_be_allocated_timeout_handler, ss, 1,
                                                  "client_to_be_allocated_timeout_handler");
+  if (udp && (ret < 0 || !ss->to_be_allocated_timeout_ev || !sm->nd.nbh)) {
+    /* Consume the socket like ordinary initial-packet teardown. The caller
+     * still owns any unread network buffer. */
+    shutdown_client_connection(server, ss, 1, "UDP session setup failed");
+    sm->s = NULL;
+    return 0;
+  }
 
   if (sm->nd.nbh) {
     client_input_handler(ss->client_socket, IOA_EV_READ, &(sm->nd), ss, sm->can_resume);
     ioa_network_buffer_delete(server->e, sm->nd.nbh);
     sm->nd.nbh = NULL;
-
-    if ((ret == 0) && turn_should_reap_unallocated_noauth_udp(server, ss)) {
-      ss->to_be_closed = true;
-    }
 
     /* The initial packet may have scheduled this brand-new session for
      * teardown (e.g. a stateless-nonce auth challenge, issue #1999). Nothing
@@ -5647,15 +5702,14 @@ static void client_input_handler(ioa_socket_handle s, int event_type, ioa_net_da
     return;
   }
 
-  read_client_connection(server, ss, data, can_resume, 1);
-
-  if (ss->to_be_closed) {
-    if (server->verbose) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "client socket to be closed in client handler: ss=%p (session %018llu)\n", ss,
-                    (unsigned long long)(ss->id));
-    }
-    set_ioa_socket_tobeclosed(s);
+  /* One outstanding lookup per unallocated tuple. Retransmissions must
+   * not replace pending credentials or restart the watchdog. */
+  if (ss->udp_auth_pending) {
+    return;
   }
+
+  read_client_connection(server, ss, data, can_resume, 1);
+  finish_client_input(ss);
 }
 
 ///////////////////////////////////////////////////////////

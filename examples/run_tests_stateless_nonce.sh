@@ -32,8 +32,8 @@ cleanup() {
 trap cleanup EXIT
 
 # Detect cmake build and adjust path.
-BINDIR="../bin"
-if [ ! -f $BINDIR/turnserver ]; then
+BINDIR="${BINDIR:-../bin}"
+if [ ! -f "$BINDIR/turnserver" ]; then
     BINDIR="../build/bin"
 fi
 
@@ -188,6 +188,27 @@ if command -v python3 >/dev/null 2>&1; then
         echo "FAIL: legacy stored-nonce path"
         tail -20 "$LEGACY_LOG"
         legacy_ok=1
+    fi
+    # The nonce-format probe only checks the initial 401. Exercise the
+    # authenticated retry and allocation as well: a stored nonce must remain
+    # attached to the temporary session until the retry completes.
+    if [ $legacy_ok -eq 0 ]; then
+        for transport in udp tcp; do
+            echo "Running stored-nonce TURN allocation ($transport)"
+            legacy_args=()
+            [ "$transport" = tcp ] && legacy_args=(-t)
+            "$BINDIR/turnutils_uclient" "${legacy_args[@]}" -p 3488 \
+                -e 127.0.0.1 -X -g -u user -W secret 127.0.0.1 > "$UCLIENT_LOG" 2>&1
+            if grep -q "start_mclient: tot_send_bytes ~ 1000, tot_recv_bytes ~ 1000" "$UCLIENT_LOG"; then
+                echo OK
+            else
+                echo "FAIL: stored-nonce authenticated allocation ($transport)"
+                tail -20 "$UCLIENT_LOG"
+                tail -20 "$LEGACY_LOG"
+                legacy_ok=1
+                break
+            fi
+        done
     fi
     kill "$legacy_pid" 2>/dev/null
     wait "$legacy_pid" 2>/dev/null

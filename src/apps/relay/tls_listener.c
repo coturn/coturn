@@ -207,6 +207,8 @@ static int create_server_listener(tls_listener_relay_server_type *server) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Cannot bind listener socket to device %s\n", server->ifname);
   }
 
+  turn_socket_set_reuseport_lb(tls_listen_fd);
+
   {
     const int max_binding_time = 60;
     int addr_bind_cycle = 0;

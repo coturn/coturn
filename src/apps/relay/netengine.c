@@ -688,10 +688,8 @@ static int send_socket_to_relay(turnserver_id id, uint64_t cid, stun_tid *tid, i
   if (ret == 0) {
 
     struct evbuffer *output = bufferevent_get_output(rs->out_buf);
-    if (output) {
-      evbuffer_add(output, &sm, sizeof(struct message_to_relay));
-    } else {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Empty output buffer\n", __FUNCTION__);
+    if (!output || evbuffer_add(output, &sm, sizeof(sm)) < 0) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Cannot queue relay message\n", __FUNCTION__);
       ret = -1;
       s_to_delete = s;
     }
@@ -718,12 +716,16 @@ err:
   return ret;
 }
 
-int send_session_cancellation_to_relay(turnsession_id sid) {
+int send_session_cancellation_to_relay(turnsession_id sid, const admin_authorization_t *auth) {
   int ret = 0;
 
   struct message_to_relay sm;
   memset(&sm, 0, sizeof(struct message_to_relay));
+  if (!auth || !sid || sid / TURN_SESSION_ID_FACTOR > UINT8_MAX) {
+    return -1;
+  }
   sm.t = RMT_CANCEL_SESSION;
+  sm.m.csm.auth = *auth;
 
   const turnserver_id id = (turnserver_id)(sid / TURN_SESSION_ID_FACTOR);
 
@@ -740,7 +742,7 @@ int send_session_cancellation_to_relay(turnsession_id sid) {
   {
     struct evbuffer *output = bufferevent_get_output(rs->out_buf);
     if (output) {
-      evbuffer_add(output, &sm, sizeof(struct message_to_relay));
+      ret = evbuffer_add(output, &sm, sizeof(sm));
     } else {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Empty output buffer\n", __FUNCTION__);
       ret = -1;
@@ -757,7 +759,7 @@ static int handle_relay_message(relay_server_handle rs, struct message_to_relay 
     switch (sm->t) {
 
     case RMT_CANCEL_SESSION: {
-      turn_cancel_session(&(rs->server), sm->m.csm.id);
+      turn_cancel_session(&rs->server, sm->m.csm.id, &sm->m.csm.auth);
     } break;
     case RMT_SOCKET: {
 
@@ -1637,6 +1639,94 @@ void setup_server(void) {
   barrier_wait();
 }
 
+typedef struct {
+  ur_map_key_type *ids;
+  size_t count;
+} shutdown_session_ids;
+
+static bool collect_shutdown_session_id(ur_map_key_type key, ur_map_value_type value, void *arg) {
+  UNUSED_ARG(value);
+  shutdown_session_ids *sessions = (shutdown_session_ids *)arg;
+  sessions->ids[sessions->count++] = key;
+  return false;
+}
+
+/* Snapshot keys because closing an allocation can recursively close a mobility
+ * session. Looking each key up again avoids retaining pointers to freed peers. */
+static void drain_relay_sessions(turn_turnserver *server) {
+  if (!server || !server->sessions_map) {
+    return;
+  }
+  const size_t count = ur_map_size(server->sessions_map);
+  if (!count) {
+    return;
+  }
+  shutdown_session_ids sessions = {.ids = turn_calloc(count, sizeof(*sessions.ids))};
+  ur_map_foreach_arg(server->sessions_map, collect_shutdown_session_id, &sessions);
+  for (size_t i = 0; i < sessions.count; ++i) {
+    ur_map_value_type value = 0;
+    if (ur_map_get(server->sessions_map, sessions.ids[i], &value) && value) {
+      shutdown_client_connection(server, (ts_ur_super_session *)value, 1, "Server shutdown");
+    }
+  }
+  free(sessions.ids);
+  if (ur_map_size(server->sessions_map)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Could not drain every relay session during shutdown\n");
+  }
+}
+
+/* Bufferevent pairs can retain messages after their worker loops stop. The
+ * sender transferred ownership when it enqueued each complete message. */
+static void discard_queued_relay_messages(struct evbuffer *queue) {
+  if (!queue) {
+    return;
+  }
+  evbuffer_unfreeze(queue, 1);
+  struct message_to_relay message;
+  while (evbuffer_get_length(queue) >= sizeof(message)) {
+    if (evbuffer_remove(queue, &message, sizeof(message)) != sizeof(message)) {
+      break;
+    }
+    switch (message.t) {
+    case RMT_SOCKET:
+    case RMT_MOBILE_SOCKET:
+      ioa_network_buffer_delete(NULL, message.m.sm.nd.nbh);
+      IOA_CLOSE_SOCKET(message.m.sm.s);
+      break;
+    case RMT_CB_SOCKET:
+      ioa_network_buffer_delete(NULL, message.m.cb_sm.nd.nbh);
+      IOA_CLOSE_SOCKET(message.m.cb_sm.s);
+      break;
+    case RMT_CANCEL_SESSION:
+    case RMT_UNKNOWN:
+      break;
+    }
+  }
+  if (evbuffer_get_length(queue)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Incomplete relay message during shutdown\n");
+  }
+}
+
+static void discard_queued_auth_messages(struct evbuffer *queue) {
+  if (!queue) {
+    return;
+  }
+  evbuffer_unfreeze(queue, 1);
+  struct auth_message *message = NULL;
+  while (evbuffer_get_length(queue) >= sizeof(message)) {
+    if (evbuffer_remove(queue, &message, sizeof(message)) != sizeof(message)) {
+      break;
+    }
+    if (message) {
+      ioa_network_buffer_delete(NULL, message->in_buffer.nbh);
+      free(message);
+    }
+  }
+  if (evbuffer_get_length(queue)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Incomplete authentication message during shutdown\n");
+  }
+}
+
 void shutdown_server(void) {
   run_auth_server_flag = 0; /* turn_params.stop_turn_server is already true */
 
@@ -1677,6 +1767,29 @@ void shutdown_server(void) {
     pthread_join(authserver[sn].thr, NULL);
   }
   pthread_join(adminserver.thr, NULL);
+
+  for (size_t i = 0; i < get_real_general_relay_servers_number(); ++i) {
+    if (general_relay_servers[i]) {
+      struct relay_server *rs = general_relay_servers[i];
+      discard_queued_relay_messages(bufferevent_get_output(rs->out_buf));
+      discard_queued_relay_messages(bufferevent_get_input(rs->in_buf));
+      discard_queued_auth_messages(bufferevent_get_output(rs->auth_out_buf));
+      discard_queued_auth_messages(bufferevent_get_input(rs->auth_in_buf));
+      drain_relay_sessions(&rs->server);
+    }
+  }
+  for (authserver_id sn = 1; sn < authserver_number; ++sn) {
+    if (authserver[sn].out_buf) {
+      discard_queued_auth_messages(bufferevent_get_output(authserver[sn].out_buf));
+    }
+    if (authserver[sn].in_buf) {
+      discard_queued_auth_messages(bufferevent_get_input(authserver[sn].in_buf));
+    }
+  }
+
+  const uint32_t pending_udp = turn_udp_pending_count();
+  TURN_LOG_FUNC(pending_udp ? TURN_LOG_LEVEL_ERROR : TURN_LOG_LEVEL_INFO,
+                "Temporary UDP reservations after shutdown: %u\n", pending_udp);
 
   TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "All worker threads joined\n");
 }

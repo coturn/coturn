@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Mobility quota-bypass regression driver (see examples/run_tests_mobility_quota.sh).
 #
-# GHSA-f6hc-79w3-p8pq: under --mobility a client could create a mobility-enabled
-# allocation over TCP and immediately disconnect. The first-stage mobility close
+# Under --mobility a client could create a mobility-enabled allocation over TCP
+# and immediately disconnect. The first-stage mobility close
 # kept the allocation and its relay port but released the user/total quota
 # charge, so repeating the sequence held many live allocations past
 # --user-quota / --total-quota until the relay port pool was exhausted (508).
@@ -43,7 +43,7 @@ A_REQ_TRANSPORT = 0x0019
 A_MOBILITY = 0x8030
 
 # REQUESTED-TRANSPORT UDP (17): a UDP relay requested over a TCP control channel,
-# matching the advisory PoC. The client disconnect is the TCP control close.
+# matching the quota bypass case. The client disconnect is the TCP control close.
 UDP_RELAY = b"\x11\0\0\0"
 
 

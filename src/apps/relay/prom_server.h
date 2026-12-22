@@ -144,6 +144,8 @@ void prom_inc_auth_credential_failure(turn_key_lookup_result cause);
 struct prom_udp_counter_deltas {
   uint64_t packets_processed;
   uint64_t packets_dropped;
+  uint64_t write_dropped_packets;
+  uint64_t write_dropped_bytes;
   uint64_t recvmmsg_calls;
   uint64_t recvmmsg_packets;
   uint64_t sendmmsg_flushes;

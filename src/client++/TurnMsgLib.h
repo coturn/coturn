@@ -154,6 +154,14 @@ public:
   virtual ~StunAttrIterator() {}
 
   /**
+   * Return the whole message buffer the iterator walks over.
+   */
+  const uint8_t *getMsgBuffer(size_t &sz) const {
+    sz = _sz;
+    return _buf;
+  }
+
+  /**
    * Return raw memroy field of the attribute value.
    * If the attribute value length is zero (0), then return NULL.
    */
@@ -263,7 +271,7 @@ public:
     uint8_t *buffer = msg.getRawBuffer();
     if (buffer) {
       size_t sz = msg.getSize();
-      if (addToBuffer(buffer, sz) < 0) {
+      if (!addToBuffer(buffer, sz)) {
         throw WrongStunBufferFormatException();
       }
       msg.setSize(sz);
@@ -276,7 +284,7 @@ protected:
   /**
    * Virtual function member to add attribute to a raw buffer
    */
-  virtual int addToBuffer(uint8_t *buffer, size_t &sz) {
+  virtual bool addToBuffer(uint8_t *buffer, size_t &sz) {
     if (buffer) {
       if (!_value) {
         throw WrongStunAttrFormatException();
@@ -284,7 +292,7 @@ protected:
       if (!stun_attr_add_str(buffer, &sz, _attr_type, _value, _sz)) {
         throw WrongStunBufferFormatException();
       }
-      return 0;
+      return true;
     }
     throw WrongStunBufferFormatException();
   }
@@ -394,8 +402,10 @@ public:
     if (iter.eof()) {
       throw EndOfStunMsgException();
     }
+    // XOR-ed addresses are decoded with the transaction id from the message
+    // header, so stun_attr_get_addr_str() needs the whole message.
     size_t sz = 0;
-    const uint8_t *buf = iter.getRawBuffer(sz);
+    const uint8_t *buf = iter.getMsgBuffer(sz);
     if (!stun_attr_get_addr_str(buf, sz, getSar(iter), &_addr, NULL)) {
       throw WrongStunAttrFormatException();
     }
@@ -898,7 +908,7 @@ public:
    */
   void constructBindingResponse(stun_tid &tid, const ioa_addr &reflexive_addr, int error_code, const uint8_t *reason) {
 
-    stun_set_binding_response_str(_buffer, &_sz, &tid, &reflexive_addr, error_code, reason, 0, false, true);
+    stun_set_binding_response_str(_buffer, &_sz, &tid, &reflexive_addr, error_code, reason, 0, false, true, true);
   }
 
   bool isBindingResponse() const { return stun_is_binding_response_str(_buffer, _sz); }
@@ -911,21 +921,21 @@ public:
                                  const uint8_t *reason, uint64_t reservation_token, char *mobile_id) {
 
     stun_set_allocate_response_str(_buffer, &_sz, &tid, &relayed_addr1, &relayed_addr2, &reflexive_addr, lifetime,
-                                   STUN_DEFAULT_MAX_ALLOCATE_LIFETIME, error_code, reason, reservation_token,
-                                   mobile_id);
+                                   STUN_DEFAULT_MAX_ALLOCATE_LIFETIME, error_code, reason, reservation_token, mobile_id,
+                                   true);
   }
 
   /**
    * Construct channel bind response
    */
   void constructChannelBindResponse(stun_tid &tid, int error_code, const uint8_t *reason) {
-    stun_set_channel_bind_response_str(_buffer, &_sz, &tid, error_code, reason);
+    stun_set_channel_bind_response_str(_buffer, &_sz, &tid, error_code, reason, true);
   }
 
 protected:
   virtual void constructBuffer() {
     if (_err) {
-      stun_init_error_response_str(_method, _buffer, &_sz, _err, (const uint8_t *)_reason.c_str(), &_tid);
+      stun_init_error_response_str(_method, _buffer, &_sz, _err, (const uint8_t *)_reason.c_str(), &_tid, true);
     } else {
       stun_init_success_response_str(_method, _buffer, &_sz, &_tid);
     }

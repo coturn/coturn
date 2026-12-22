@@ -589,7 +589,8 @@ static bool print_session(ur_map_key_type key, ur_map_value_type value, void *ar
 static void cancel_session(struct cli_session *cs, const char *ssid) {
   if (cs && cs->ts && ssid && *ssid) {
     const turnsession_id sid = strtoull(ssid, NULL, 10);
-    send_session_cancellation_to_relay(sid);
+    const admin_authorization_t auth = {.scope = ADMIN_SCOPE_GLOBAL};
+    send_session_cancellation_to_relay(sid, &auth);
   }
 }
 
@@ -814,7 +815,7 @@ static void cli_print_configuration(struct cli_session *cs) {
 
     if (turn_params.default_users_db.persistent_users_db.userdb[0]) {
       cli_print_str(cs, userdb_type_to_string(turn_params.default_users_db.userdb_type), "DB type", 0);
-      cli_print_str(cs, turn_params.default_users_db.persistent_users_db.userdb, "DB", 0);
+      cli_print_str(cs, "configured", "DB", 0);
     } else {
       cli_print_str(cs, "none", "DB type", 0);
       cli_print_str(cs, "none", "DB", 0);
@@ -822,7 +823,7 @@ static void cli_print_configuration(struct cli_session *cs) {
 
 #if !defined(TURN_NO_HIREDIS)
     if (turn_params.use_redis_statsdb && turn_params.redis_statsdb.connection_string[0]) {
-      cli_print_str(cs, turn_params.redis_statsdb.connection_string, "Redis Statistics DB", 0);
+      cli_print_str(cs, "configured", "Redis Statistics DB", 0);
     }
 #endif
 
@@ -1704,7 +1705,10 @@ static char *current_eff_realm(void) {
 /* Accept a realm from the request only for superusers, and only when it has no
  * HTML markup characters. Always NUL-terminate the session buffer. */
 static void set_current_eff_realm_from_request(const char *realm0) {
-  if (!is_superuser() || turn_html_has_unsafe_chars(realm0)) {
+  if (!is_superuser()) {
+    return;
+  }
+  if (turn_html_has_unsafe_chars(realm0)) {
     realm0 = current_realm();
   }
   if (!realm0) {
@@ -1729,11 +1733,26 @@ static void set_current_max_output_sessions(size_t value) {
   }
 }
 
-static void https_cancel_session(const char *ssid) {
-  if (ssid && *ssid) {
-    const turnsession_id sid = (turnsession_id)strtoull(ssid, NULL, 10);
-    send_session_cancellation_to_relay(sid);
+static turnsession_id parse_session_id(const char *ssid) {
+  if (!ssid || !*ssid || ssid[strspn(ssid, "0123456789")]) {
+    return 0;
   }
+  errno = 0;
+  const turnsession_id sid = strtoull(ssid, NULL, 10);
+  return errno == ERANGE || sid / TURN_SESSION_ID_FACTOR > UINT8_MAX ? 0 : sid;
+}
+
+static bool https_cancel_session(turnsession_id sid) {
+  if (!is_as_ok(current_socket)) {
+    return false;
+  }
+  admin_authorization_t auth = {.scope = is_superuser() ? ADMIN_SCOPE_GLOBAL : ADMIN_SCOPE_REALM};
+  STRCPY(auth.realm, current_realm());
+  return send_session_cancellation_to_relay(sid, &auth) == 0;
+}
+
+static void https_forbidden(ioa_socket_handle s) {
+  send_str_from_ioa_socket_tcp(s, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
 }
 
 static void https_print_top_page_header(struct str_buffer *sb) {
@@ -2041,24 +2060,20 @@ static const char *change_ip_addr_html(int dynamic, const char *kind, const char
     return "";
   } else {
     buffer[0] = 0;
-    if (dynamic && kind && ip) {
+    if (dynamic && is_superuser() && kind && ip) {
 
       if (!realm) {
         realm = "";
       }
 
-      if (current_realm()[0] && strcmp(current_realm(), realm) != 0) {
-        // delete forbidden
-      } else {
-        char *eip = evhttp_encode_uri(ip);
-        char *erealm = evhttp_encode_uri(realm);
-        if (eip && erealm) {
-          snprintf(buffer, sz - 1, "<a href=\"%s?%s=%s&%s=%s&%s=%s\">delete</a>", form_names[AS_FORM_UPDATE].name,
-                   HR_DELETE_IP_KIND, kind, HR_DELETE_IP_REALM, erealm, HR_DELETE_IP, eip);
-        }
-        free(eip);
-        free(erealm);
+      char *eip = evhttp_encode_uri(ip);
+      char *erealm = evhttp_encode_uri(realm);
+      if (eip && erealm) {
+        snprintf(buffer, sz - 1, "<a href=\"%s?%s=%s&%s=%s&%s=%s\">delete</a>", form_names[AS_FORM_UPDATE].name,
+                 HR_DELETE_IP_KIND, kind, HR_DELETE_IP_REALM, erealm, HR_DELETE_IP, eip);
       }
+      free(eip);
+      free(erealm);
     }
     return buffer;
   }
@@ -2091,7 +2106,7 @@ static void https_print_ip_range_list(struct str_buffer *sb, ip_range_list_t *va
       }
     }
 
-    if (dynamic) {
+    if (dynamic && is_superuser()) {
       sbprintf(sb, "<tr><td> Add %s</td><td>", name);
       sbprintf(
           sb,
@@ -2099,11 +2114,7 @@ static void https_print_ip_range_list(struct str_buffer *sb, ip_range_list_t *va
           form_names[AS_FORM_UPDATE].name, HR_ADD_IP_KIND, kind, HR_ADD_IP);
       sbprintf(sb, "Realm: <input type=\"text\" name=\"%s\" value=\"", HR_ADD_IP_REALM);
       str_buffer_append_html_escaped(sb, current_eff_realm());
-      sbprintf(sb, "\" ");
-      if (!is_superuser()) {
-        sbprintf(sb, " disabled ");
-      }
-      sbprintf(sb, ">");
+      sbprintf(sb, "\">");
       sbprintf(sb, "<input type=\"submit\" value=\"Add IP\"></form> </td></tr>\r\n");
     }
   }
@@ -2125,20 +2136,18 @@ static void toggle_param(const char *pn) {
 }
 
 static void update_param(const char *pn, const char *value) {
-  if (pn) {
+  if (is_superuser() && pn) {
     if (!value) {
       value = "0";
     }
-    if (is_superuser()) {
-      if (strstr(pn, "total-quota") == pn) {
-        turn_params.total_quota = atoi(value);
-      } else if (strstr(pn, "user-quota") == pn) {
-        turn_params.user_quota = atoi(value);
-      } else if (strstr(pn, "max-bps") == pn) {
-        set_max_bps((band_limit_t)strtoul(value, NULL, 10));
-      } else if (strstr(pn, "bps-capacity") == pn) {
-        set_bps_capacity((band_limit_t)strtoul(value, NULL, 10));
-      }
+    if (strstr(pn, "total-quota") == pn) {
+      turn_params.total_quota = atoi(value);
+    } else if (strstr(pn, "user-quota") == pn) {
+      turn_params.user_quota = atoi(value);
+    } else if (strstr(pn, "max-bps") == pn) {
+      set_max_bps((band_limit_t)strtoul(value, NULL, 10));
+    } else if (strstr(pn, "bps-capacity") == pn) {
+      set_bps_capacity((band_limit_t)strtoul(value, NULL, 10));
     }
     {
       realm_params_t *rp = get_realm(current_eff_realm());
@@ -2297,7 +2306,7 @@ static void write_pc_page(ioa_socket_handle s) {
         if (turn_params.default_users_db.persistent_users_db.userdb[0]) {
           https_print_str(sb, userdb_type_to_string(turn_params.default_users_db.userdb_type), "DB type", 0);
           if (is_superuser()) {
-            https_print_str(sb, turn_params.default_users_db.persistent_users_db.userdb, "DB", 0);
+            https_print_str(sb, "configured", "DB", 0);
           }
         } else {
           https_print_str(sb, "none", "DB type", 0);
@@ -2306,8 +2315,8 @@ static void write_pc_page(ioa_socket_handle s) {
 
 #if !defined(TURN_NO_HIREDIS)
         if (is_superuser()) {
-          if (turn_params.use_redis_statsdb && turn_params.redis_statsdb.connection_string_sanitized[0]) {
-            https_print_str(sb, turn_params.redis_statsdb.connection_string_sanitized, "Redis Statistics DB", 0);
+          if (turn_params.use_redis_statsdb && turn_params.redis_statsdb.connection_string[0]) {
+            https_print_str(sb, "configured", "Redis Statistics DB", 0);
           }
         }
 #endif
@@ -2397,7 +2406,6 @@ struct https_ps_arg {
   const char *client_protocol;
   const char *user_pattern;
   size_t max_sessions;
-  turnsession_id cs;
 };
 
 static bool https_print_session(ur_map_key_type key, ur_map_value_type value, void *arg) {
@@ -2414,10 +2422,6 @@ static bool https_print_session(ur_map_key_type key, ur_map_value_type value, vo
       if (!strstr((char *)tsi->username, csarg->user_pattern)) {
         return false;
       }
-    }
-
-    if (csarg->cs == tsi->id) {
-      return false;
     }
 
     {
@@ -2556,8 +2560,8 @@ static bool https_print_session(ur_map_key_type key, ur_map_value_type value, vo
 }
 
 static size_t https_print_sessions(struct str_buffer *sb, const char *client_protocol, const char *user_pattern,
-                                   size_t max_sessions, turnsession_id cs) {
-  struct https_ps_arg arg = {sb, 0, 0, client_protocol, user_pattern, max_sessions, cs};
+                                   size_t max_sessions) {
+  struct https_ps_arg arg = {sb, 0, 0, client_protocol, user_pattern, max_sessions};
 
   arg.ct = turn_time();
 
@@ -2567,7 +2571,7 @@ static size_t https_print_sessions(struct str_buffer *sb, const char *client_pro
 }
 
 static void write_ps_page(ioa_socket_handle s, const char *client_protocol, const char *user_pattern,
-                          size_t max_sessions, turnsession_id cs) {
+                          size_t max_sessions) {
   if (s && !ioa_socket_tobeclosed(s)) {
 
     if (!is_as_ok(s)) {
@@ -2627,7 +2631,7 @@ static void write_ps_page(ioa_socket_handle s, const char *client_protocol, cons
           "addr (IPv4)</th><th>Relay addr (IPv6)</th><th>Fingerprints</th><th>Mobile</th><th>TLS method</th><th>TLS "
           "cipher</th><th>BPS (allocated)</th><th>Packets</th><th>Rate</th><th>Peers</th></tr>\r\n");
 
-      const size_t total_sz = https_print_sessions(sb, client_protocol, user_pattern, max_sessions, cs);
+      const size_t total_sz = https_print_sessions(sb, client_protocol, user_pattern, max_sessions);
 
       str_buffer_append(sb, "\r\n</table>\r\n");
 
@@ -3341,7 +3345,7 @@ static void handle_toggle_request(ioa_socket_handle s, struct http_request *hr) 
 }
 
 static void handle_update_request(ioa_socket_handle s, struct http_request *hr) {
-  if (s && hr) {
+  if (s && hr && is_superuser()) {
     {
       const char *param = get_http_header_value(hr, HR_UPDATE_PARAMETER, NULL);
       if (param) {
@@ -3359,14 +3363,8 @@ static void handle_update_request(ioa_socket_handle s, struct http_request *hr) 
         const turn_dbdriver_t *dbd = get_dbdriver();
         if (dbd && dbd->set_permission_ip) {
 
-          if (!r || !r[0]) {
-            r = current_realm();
-          }
-
           if (check_ip_list_range(ip) < 0) {
             TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Wrong address range format: %s\n", ip);
-          } else if (current_realm()[0] && strcmp(current_realm(), r)) {
-            // forbidden
           } else if (strcmp(kind, "allowed") != 0 && strcmp(kind, "denied") != 0) {
             // forbidden
           } else if (r[0] && !is_secure_string((const uint8_t *)r, 1)) {
@@ -3398,13 +3396,7 @@ static void handle_update_request(ioa_socket_handle s, struct http_request *hr) 
           const turn_dbdriver_t *dbd = get_dbdriver();
           if (dbd && dbd->set_permission_ip) {
 
-            if (!r || !r[0]) {
-              r = current_realm();
-            }
-
-            if (current_realm()[0] && strcmp(current_realm(), r)) {
-              // forbidden
-            } else if (strcmp(kind, "allowed") != 0 && strcmp(kind, "denied") != 0) {
+            if (strcmp(kind, "allowed") != 0 && strcmp(kind, "denied") != 0) {
               // forbidden
             } else if (r[0] && !is_secure_string((const uint8_t *)r, 1)) {
               // forbidden: realm contains invalid characters
@@ -3615,11 +3607,17 @@ static void handle_https(ioa_socket_handle s, ioa_network_buffer_handle nbh) {
 
           const char *user_pattern = get_http_header_value(hr, HR_USER_PATTERN, "");
 
-          turnsession_id csid = 0;
           const char *ssid = get_http_header_value(hr, HR_CANCEL_SESSION, NULL);
           if (ssid) {
-            https_cancel_session(ssid);
-            csid = (turnsession_id)strtoull(ssid, NULL, 10);
+            const turnsession_id sid = parse_session_id(ssid);
+            if (!sid) {
+              send_str_from_ioa_socket_tcp(s, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+              break;
+            }
+            if (!https_cancel_session(sid)) {
+              send_str_from_ioa_socket_tcp(s, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n");
+              break;
+            }
           }
 
           size_t max_sessions = current_max_output_sessions();
@@ -3636,7 +3634,7 @@ static void handle_https(ioa_socket_handle s, ioa_network_buffer_handle nbh) {
             max_sessions = DEFAULT_CLI_MAX_OUTPUT_SESSIONS;
           }
 
-          write_ps_page(s, client_protocol, user_pattern, max_sessions, csid);
+          write_ps_page(s, client_protocol, user_pattern, max_sessions);
         } else {
           write_https_logon_page(s);
         }
@@ -3812,6 +3810,11 @@ static void handle_https(ioa_socket_handle s, ioa_network_buffer_handle nbh) {
         if (is_as_ok(s)) {
           set_current_eff_realm_from_request(get_http_header_value(hr, HR_REALM, current_realm()));
 
+          if (!is_superuser() &&
+              (get_http_header_value(hr, HR_ADD_ORIGIN, NULL) || get_http_header_value(hr, HR_DELETE_ORIGIN, NULL))) {
+            https_forbidden(s);
+            break;
+          }
           if (is_superuser()) {
             const uint8_t *origin = (const uint8_t *)get_http_header_value(hr, HR_DELETE_ORIGIN, NULL);
             if (origin && origin[0]) {
@@ -3832,11 +3835,8 @@ static void handle_https(ioa_socket_handle s, ioa_network_buffer_handle nbh) {
           const char *msg = "";
           uint8_t corigin[STUN_MAX_ORIGIN_SIZE + 1] = "\0";
           get_canonic_origin((const char *)add_origin, (char *)corigin, sizeof(corigin) - 1);
-          if (corigin[0]) {
+          if (is_superuser() && corigin[0]) {
             add_realm = (const uint8_t *)get_http_header_value(hr, HR_ADD_REALM, current_realm());
-            if (!is_superuser()) {
-              add_realm = (const uint8_t *)current_realm();
-            }
             if (!add_realm[0]) {
               add_realm = (const uint8_t *)current_eff_realm();
             }
@@ -3959,19 +3959,18 @@ static void handle_https(ioa_socket_handle s, ioa_network_buffer_handle nbh) {
         break;
       }
       case AS_FORM_TOGGLE:
-        if (is_as_ok(s)) {
-          handle_toggle_request(s, hr);
-          write_pc_page(s);
-        } else {
-          write_https_logon_page(s);
-        }
-        break;
       case AS_FORM_UPDATE:
-        if (is_as_ok(s)) {
-          handle_update_request(s, hr);
-          write_pc_page(s);
-        } else {
+        if (!is_as_ok(s)) {
           write_https_logon_page(s);
+        } else if (!is_superuser()) {
+          https_forbidden(s);
+        } else {
+          if (form == AS_FORM_TOGGLE) {
+            handle_toggle_request(s, hr);
+          } else {
+            handle_update_request(s, hr);
+          }
+          write_pc_page(s);
         }
         break;
       case AS_FORM_LOGON:

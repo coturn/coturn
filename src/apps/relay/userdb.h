@@ -137,9 +137,10 @@ typedef struct _secrets_list secrets_list_t;
 
 #define TURN_LONG_STRING_SIZE (1025)
 
+/* Database settings may contain secrets even when parsing fails. Never display
+ * the input, extracted tokens or free-form connection diagnostics. */
 typedef struct _redis_stats_db_t {
   char connection_string[TURN_LONG_STRING_SIZE];
-  char connection_string_sanitized[TURN_LONG_STRING_SIZE];
 } redis_stats_db_t;
 
 typedef struct _ram_users_db_t {
@@ -150,7 +151,6 @@ typedef struct _ram_users_db_t {
 
 typedef struct _persistent_users_db_t {
   char userdb[TURN_LONG_STRING_SIZE];
-  char userdb_sanitized[TURN_LONG_STRING_SIZE];
 } persistent_users_db_t;
 
 typedef struct _default_users_db_t {
@@ -188,8 +188,8 @@ int get_user_key(int in_oauth, int *out_oauth, uint64_t *oauth_expiration_time, 
 uint8_t *start_user_check(turnserver_id id, turn_credential_type ct, int in_oauth, int *out_oauth, uint8_t *usname,
                           uint8_t *realm, get_username_resume_cb resume, ioa_net_data *in_buffer, uint64_t ctxkey,
                           int *postpone_reply);
-int check_new_allocation_quota(uint8_t *username, int oauth, uint8_t *realm);
-void release_allocation_quota(uint8_t *username, int oauth, uint8_t *realm);
+int check_new_allocation_quota(uint8_t *username, bool oauth, uint8_t *realm);
+void release_allocation_quota(uint8_t *username, bool oauth, uint8_t *realm);
 
 /////////// Handle user DB /////////////////
 
@@ -203,6 +203,7 @@ int add_static_user_account(char *user);
 int adminuser(uint8_t *user, uint8_t *realm, uint8_t *pwd, uint8_t *secret, uint8_t *origin, TURNADMIN_COMMAND_TYPE ct,
               perf_options_t *po, int is_admin);
 
+int add_db_host_to_deny_list(const char *host, ip_range_list_t *list);
 int add_ip_list_range(const char *range, const char *realm, ip_range_list_t *list);
 int check_ip_list_range(const char *range);
 ip_range_list_t *get_ip_list(const char *kind);
