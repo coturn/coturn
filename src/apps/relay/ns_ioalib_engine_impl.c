@@ -913,9 +913,6 @@ ioa_timer_handle set_ioa_timer(ioa_engine_handle e, int secs, int ms, ioa_timer_
   if (e && cb && secs > 0) {
 
     timer_event *te = (timer_event *)turn_malloc(sizeof(timer_event));
-    if (!te) {
-      return NULL;
-    }
 
     int flags = EV_TIMEOUT;
     if (persist) {
