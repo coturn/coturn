@@ -125,7 +125,7 @@ docker run -d --network=host --mount type=tmpfs,destination=/var/lib/coturn cotu
 
 ### Building without database backends
 
-If Coturn authenticates with static users or a shared secret (`--user`, `--static-auth-secret`) and keeps no user database, you may build the image without the database backends (SQLite, PostgreSQL, MySQL, Redis, MongoDB) and Prometheus. The resulting image doesn't contain their client libraries at all, which makes it smaller and leaves container scanners less to report:
+If Coturn authenticates with static users or a shared secret (`--user`, `--static-auth-secret`) and keeps no user database, you may build the image without the database backends (SQLite, PostgreSQL, MySQL, Redis, MongoDB). The resulting image doesn't contain their client libraries at all, which makes it smaller and leaves container scanners less to report. Prometheus support stays, so the image can still be monitored:
 ```bash
 make docker.image dockerfile=alpine slim=yes
 make test.docker slim=yes

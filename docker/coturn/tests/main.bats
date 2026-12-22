@@ -183,7 +183,6 @@ setup_file() {
 }
 
 @test "Prometheus supported" {
-  [ -n "$TEST_SLIM" ] && skip "slim image"
   # Support of Prometheus is not displayed in the output,
   # but using --prometheus flag does the job.
   run docker run --rm --pull never --platform $PLATFORM \

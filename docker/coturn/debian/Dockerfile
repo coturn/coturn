@@ -21,19 +21,19 @@ RUN apt-get update \
  && update-ca-certificates
 
 # Build without the user database backends (SQLite, PostgreSQL, MySQL, Redis,
-# MongoDB) and Prometheus, if `coturn_slim` is `yes`.
+# MongoDB), if `coturn_slim` is `yes`. Prometheus support stays.
 ARG coturn_slim=no
 
 # Install Coturn build dependencies.
 RUN apt-get install -y --no-install-recommends --no-install-suggests \
             libevent-dev \
             libssl-dev \
+            libmicrohttpd-dev \
  && if [ "${coturn_slim}" != 'yes' ]; then true \
  && apt-get install -y --no-install-recommends --no-install-suggests \
             libpq-dev libmariadb-dev libsqlite3-dev sqlite3 \
             libhiredis-dev \
             libmongoc-dev \
-            libmicrohttpd-dev \
  && true; fi
 
 # Prepare local Coturn sources for building.
@@ -119,12 +119,12 @@ RUN apt-get update \
             libevent-2.1-7t64 libevent-core-2.1-7t64 libevent-extra-2.1-7t64 \
             libevent-openssl-2.1-7t64 libevent-pthreads-2.1-7t64 \
             libssl3t64 \
+            libmicrohttpd12t64 \
  && if [ "${coturn_slim}" != 'yes' ]; then true \
  && apt-get install -y --no-install-recommends --no-install-suggests \
             libpq5 libmariadb3 libsqlite3-0 \
             libhiredis1.1.0 \
             libmongoc-1.0-0t64 \
-            libmicrohttpd12t64 \
  && true; fi \
  # Install `dig` tool for `detect-external-ip.sh`.
  && apt-get install -y --no-install-recommends --no-install-suggests \
