@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: MIT
  *
- * Regression test for the ACME-redirect signed->unsigned conversion bug
- * (GHSA-m23x-5qf5-988g): is_acme_req() returns a negative int on every
+ * Regression test for the ACME-redirect signed->unsigned conversion bug:
+ * is_acme_req() returns a negative int on every
  * rejection path; storing it in a size_t wrapped it past the lower-bound
  * guard, leaving the request path un-terminated and leaking adjacent heap
  * through the 301 Location header.
@@ -29,7 +29,7 @@ static ioa_socket_handle dummy_socket(void) {
 
 #define URL "https://acme.example/"
 
-// The advisory PoC: an ordinary "GET / HTTP/1.1" that is not an acme-challenge
+// An ordinary "GET / HTTP/1.1" that is not an acme-challenge
 // path. is_acme_req() returns -1; pre-fix this slipped through (return 0) and
 // disclosed heap. It must now be rejected with 2.
 void test_non_acme_get_is_rejected(void) {

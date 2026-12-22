@@ -27,19 +27,169 @@
 #include <string.h>
 
 #include "netengine.c"
+#include "turn_udp_pending.h"
 
 /* mainrelay.c normally defines this; in the test we own it. The tests below
  * operate on a local list, so a zeroed instance is enough. */
 turn_params_t turn_params;
 
 static turn_server_addrs_list_t list;
+static unsigned shutdown_calls;
+static unsigned queued_socket_closes;
+static unsigned queued_buffer_deletes;
+static bool close_peer_on_shutdown;
+static ts_ur_super_session *shutdown_peer_a;
+static ts_ur_super_session *shutdown_peer_b;
+
+void close_ioa_socket(ioa_socket_handle socket) {
+  ++queued_socket_closes;
+  turn_udp_pending_release(&socket->udp_pending_slot);
+  socket->done = 1;
+}
+
+void ioa_network_buffer_delete(ioa_engine_handle e, ioa_network_buffer_handle nbh) {
+  UNUSED_ARG(e);
+  if (nbh) {
+    ++queued_buffer_deletes;
+    free(nbh);
+  }
+}
+
+int shutdown_client_connection(turn_turnserver *server, ts_ur_super_session *ss, int force, const char *reason) {
+  TEST_ASSERT_EQUAL_INT(1, force);
+  TEST_ASSERT_EQUAL_STRING("Server shutdown", reason);
+  ioa_socket_handle socket = ss->client_socket;
+  turn_udp_pending_release(&socket->udp_pending_slot);
+  TEST_ASSERT_TRUE(ur_map_del(server->sessions_map, ss->id, NULL));
+  ++shutdown_calls;
+  if (close_peer_on_shutdown && shutdown_calls == 1) {
+    ts_ur_super_session *peer = ss == shutdown_peer_a ? shutdown_peer_b : shutdown_peer_a;
+    turn_udp_pending_release(&peer->client_socket->udp_pending_slot);
+    TEST_ASSERT_TRUE(ur_map_del(server->sessions_map, peer->id, NULL));
+  }
+  return 0;
+}
 
 void setUp(void) {
   memset(&list, 0, sizeof(list));
+  shutdown_calls = 0;
+  queued_socket_closes = queued_buffer_deletes = 0;
+  close_peer_on_shutdown = false;
+  shutdown_peer_a = shutdown_peer_b = NULL;
   TEST_ASSERT_EQUAL_INT(0, TURN_MUTEX_INIT(&list.m));
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+}
+
+static void test_shutdown_drains_pending_sessions_and_recovers_source_capacity(void) {
+  turn_turnserver server = {0};
+  server.sessions_map = ur_map_create();
+  ioa_addr source = {0};
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"192.0.2.71", 3000, &source));
+  ioa_socket children[2] = {0};
+  ts_ur_super_session sessions[2] = {0};
+  for (unsigned i = 0; i < 2; ++i) {
+    children[i].udp_pending_slot = turn_udp_pending_reserve(&source, 2, 2);
+    TEST_ASSERT_NOT_EQUAL(0, children[i].udp_pending_slot);
+    sessions[i].id = i + 1;
+    sessions[i].client_socket = &children[i];
+    TEST_ASSERT_TRUE(ur_map_put(server.sessions_map, sessions[i].id, &sessions[i]));
+  }
+  TEST_ASSERT_EQUAL_UINT32(2, turn_udp_pending_count());
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_reserve(&source, 3, 2));
+
+  drain_relay_sessions(&server);
+
+  TEST_ASSERT_EQUAL_UINT(2, shutdown_calls);
+  TEST_ASSERT_EQUAL_size_t(0, ur_map_size(server.sessions_map));
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  uint32_t recovered = turn_udp_pending_reserve(&source, 1, 1);
+  TEST_ASSERT_NOT_EQUAL(0, recovered);
+  turn_udp_pending_release(&recovered);
+  ur_map_free(&server.sessions_map);
+}
+
+static void test_shutdown_skips_sessions_closed_by_mobility_cleanup(void) {
+  turn_turnserver server = {0};
+  server.sessions_map = ur_map_create();
+  ioa_addr source = {0};
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"192.0.2.72", 3000, &source));
+  ioa_socket children[2] = {0};
+  ts_ur_super_session sessions[2] = {0};
+  for (unsigned i = 0; i < 2; ++i) {
+    children[i].udp_pending_slot = turn_udp_pending_reserve(&source, 2, 2);
+    TEST_ASSERT_NOT_EQUAL(0, children[i].udp_pending_slot);
+    sessions[i].id = i + 1;
+    sessions[i].client_socket = &children[i];
+    TEST_ASSERT_TRUE(ur_map_put(server.sessions_map, sessions[i].id, &sessions[i]));
+  }
+  shutdown_peer_a = &sessions[0];
+  shutdown_peer_b = &sessions[1];
+  close_peer_on_shutdown = true;
+
+  drain_relay_sessions(&server);
+
+  TEST_ASSERT_EQUAL_UINT(1, shutdown_calls);
+  TEST_ASSERT_EQUAL_size_t(0, ur_map_size(server.sessions_map));
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  ur_map_free(&server.sessions_map);
+}
+
+static void test_shutdown_discards_queued_relay_sockets_and_auth_buffers(void) {
+  TEST_ASSERT_EQUAL_INT(0, evthread_use_pthreads());
+  struct event_base *base = event_base_new();
+  struct bufferevent *relay_pair[2] = {0};
+  struct bufferevent *auth_pair[2] = {0};
+  TEST_ASSERT_NOT_NULL(base);
+  TEST_ASSERT_EQUAL_INT(0, bufferevent_pair_new(base, TURN_BUFFEREVENTS_OPTIONS, relay_pair));
+  TEST_ASSERT_EQUAL_INT(0, bufferevent_pair_new(base, TURN_BUFFEREVENTS_OPTIONS, auth_pair));
+  struct evbuffer *outbound = bufferevent_get_output(relay_pair[0]);
+  struct evbuffer *inbound = evbuffer_new();
+  struct evbuffer *auth_queue = bufferevent_get_output(auth_pair[0]);
+  TEST_ASSERT_NOT_NULL(outbound);
+  TEST_ASSERT_NOT_NULL(inbound);
+  TEST_ASSERT_NOT_NULL(auth_queue);
+  ioa_addr source = {0};
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"192.0.2.73", 3000, &source));
+  ioa_socket sockets[3] = {0};
+  const MESSAGE_TO_RELAY_TYPE types[] = {RMT_MOBILE_SOCKET, RMT_SOCKET, RMT_CB_SOCKET};
+  for (unsigned i = 0; i < 3; ++i) {
+    sockets[i].udp_pending_slot = turn_udp_pending_reserve(&source, 3, 3);
+    TEST_ASSERT_NOT_EQUAL(0, sockets[i].udp_pending_slot);
+    struct message_to_relay message = {0};
+    message.t = types[i];
+    if (message.t == RMT_CB_SOCKET) {
+      message.m.cb_sm.s = &sockets[i];
+      message.m.cb_sm.nd.nbh = turn_malloc(1);
+    } else {
+      message.m.sm.s = &sockets[i];
+      message.m.sm.nd.nbh = turn_malloc(1);
+    }
+    TEST_ASSERT_EQUAL_INT(0, evbuffer_add(i == 0 ? outbound : inbound, &message, sizeof(message)));
+  }
+  struct auth_message *auth = turn_calloc(1, sizeof(*auth));
+  auth->in_buffer.nbh = turn_malloc(1);
+  TEST_ASSERT_EQUAL_INT(0, evbuffer_add(auth_queue, &auth, sizeof(auth)));
+
+  discard_queued_relay_messages(outbound);
+  discard_queued_relay_messages(inbound);
+  discard_queued_auth_messages(auth_queue);
+
+  TEST_ASSERT_EQUAL_UINT(3, queued_socket_closes);
+  TEST_ASSERT_EQUAL_UINT(4, queued_buffer_deletes);
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+  TEST_ASSERT_EQUAL_size_t(0, evbuffer_get_length(outbound));
+  TEST_ASSERT_EQUAL_size_t(0, evbuffer_get_length(inbound));
+  TEST_ASSERT_EQUAL_size_t(0, evbuffer_get_length(auth_queue));
+  evbuffer_free(inbound);
+  bufferevent_free(relay_pair[0]);
+  bufferevent_free(relay_pair[1]);
+  bufferevent_free(auth_pair[0]);
+  bufferevent_free(auth_pair[1]);
+  event_base_free(base);
 }
 
 void tearDown(void) {
+  TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
   free(list.addrs);
   list.addrs = NULL;
   list.size = 0;
@@ -146,6 +296,9 @@ static void test_del_bad_address_releases_mutex(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_shutdown_drains_pending_sessions_and_recovers_source_capacity);
+  RUN_TEST(test_shutdown_skips_sessions_closed_by_mobility_cleanup);
+  RUN_TEST(test_shutdown_discards_queued_relay_sockets_and_auth_buffers);
   RUN_TEST(test_del_last_entry_empties_list_and_releases_mutex);
   RUN_TEST(test_list_usable_after_removing_last_entry);
   RUN_TEST(test_drain_multi_entry_list_to_zero);

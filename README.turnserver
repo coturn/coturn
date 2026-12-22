@@ -661,6 +661,20 @@ Options with values:
 			handshakes are also limited globally and per source address
 			(IPv4 host or IPv6 /64).
 
+--udp-pending-session-limit=<n>	Maximum number of temporary plain UDP sessions
+			across all listeners and relay threads. Default is 2048. The value
+			must be a positive 32-bit integer. New endpoints are silently
+			dropped at capacity; established allocations and stateless replies
+			remain available. Authentication and challenge retries have at
+			most 15 seconds, unless a shorter watchdog applies. Mobility
+			transitions use their separate deadline.
+
+--udp-pending-session-per-source=<n>	Maximum number of temporary plain UDP sessions
+			per IPv4 address or IPv6 /64. Default is 64. IPv4-mapped IPv6
+			addresses share their IPv4 source limit. Sources that collide in
+			the fixed accounting table share a limit. The value must be a
+			positive 32-bit integer; account for clients behind a common NAT.
+
 --drain-min-allocations	In drain mode (entered on SIGUSR1), shut down once the number of
 			active allocations drops to this value or below.
 			Default is 0 (wait until all allocations are gone).

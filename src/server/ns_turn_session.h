@@ -110,10 +110,9 @@ struct _ts_ur_super_session {
   bool enforce_fingerprints;
   bool is_tcp_relay;
   bool to_be_closed;
-  /* Stateless-nonce mode: this UDP session only exists to carry an auth
-   * challenge (401/438) whose nonce can be recomputed later, so it is torn
-   * down as soon as the challenge response has been written (issue #1999). */
-  bool close_after_auth_challenge;
+  /* Temporary UDP state. Mobility has its own mobile_resume_target and deadline. */
+  bool udp_auth_pending;
+  bool udp_challenge_pending;
   /* Auth */
   uint8_t nonce[NONCE_MAX_SIZE];
   turn_time_t nonce_expiration_time;
