@@ -919,35 +919,30 @@ ioa_timer_handle set_ioa_timer(ioa_engine_handle e, int secs, int ms, ioa_timer_
       flags |= EV_PERSIST;
     }
     struct event *ev = event_new(e->event_base, -1, flags, timer_event_handler, te);
-    struct timeval tv;
-
-    tv.tv_sec = secs;
-
-    if (te) {
-      te->ctx = ctx;
-      te->e = e;
-      te->ev = ev;
-      te->cb = cb;
-      te->txt = turn_strdup(txt);
+    if (!ev) {
+      free(te);
+      return NULL;
     }
 
+    te->ctx = ctx;
+    te->e = e;
+    te->ev = ev;
+    te->cb = cb;
+    te->txt = turn_strdup(txt);
+
+    struct timeval tv = {secs, ms * 1000};
+    const struct timeval *interval = &tv;
     if (!ms) {
-      tv.tv_usec = 0;
-      int found = 0;
-      int t;
-      for (t = 0; t < PREDEF_TIMERS_NUM; ++t) {
+      for (int t = 0; t < PREDEF_TIMERS_NUM; ++t) {
         if (e->predef_timer_intervals[t] == secs) {
-          evtimer_add(ev, &(e->predef_timers[t]));
-          found = 1;
+          interval = &e->predef_timers[t];
           break;
         }
       }
-      if (!found) {
-        evtimer_add(ev, &tv);
-      }
-    } else {
-      tv.tv_usec = ms * 1000;
-      evtimer_add(ev, &tv);
+    }
+    if (evtimer_add(ev, interval) < 0) {
+      delete_ioa_timer(te);
+      return NULL;
     }
 
     ret = te;
@@ -2123,6 +2118,8 @@ void close_ioa_socket(ioa_socket_handle s) {
 
     s->done = 1;
 
+    turn_udp_pending_release(&s->udp_pending_slot);
+
     /* Release the DTLS half-open slot if this socket's handshake never finished.
      * Idempotent via the flag; a completed handshake already cleared it in the
      * listener's data path. */
@@ -2262,6 +2259,9 @@ ioa_socket_handle detach_ioa_socket(ioa_socket_handle s) {
 
     ret->family = get_ioa_socket_address_family(s);
 
+    /* A mobility handoff transfers the reservation to the destination relay. */
+    ret->udp_pending_slot = s->udp_pending_slot;
+    s->udp_pending_slot = 0;
     ret->st = s->st;
     ret->sat = s->sat;
     ret->bound = s->bound;

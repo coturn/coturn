@@ -859,6 +859,22 @@ absorb bursts but can increase delay and memory use. Use 32768 for the former
 behavior. TCP relay data connections retain their separate 192 KiB threshold.
 .TP
 .B
+\fB\-\-udp\-pending\-session\-limit\fP=<n>
+Maximum number of temporary plain UDP sessions across all listeners and relay
+threads (default 2048). The value must be a positive 32\-bit integer. New
+endpoints are silently dropped at capacity; established allocations and
+stateless replies remain available. Authentication and challenge retries have
+at most 15 seconds, unless a shorter watchdog applies. Mobility transitions
+use their separate deadline.
+.TP
+.B
+\fB\-\-udp\-pending\-session\-per\-source\fP=<n>
+Maximum number of temporary plain UDP sessions per IPv4 address or IPv6 /64
+(default 64). IPv4\-mapped IPv6 addresses share their IPv4 source limit.
+Sources that collide in the fixed accounting table share a limit. The value
+must be a positive 32\-bit integer; account for clients behind a common NAT.
+.TP
+.B
 \fB\-u\fP, \-\-user
 Long\-term security mechanism credentials user account,
 in the column\-separated form username:key.

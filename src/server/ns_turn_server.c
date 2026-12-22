@@ -157,6 +157,8 @@ static size_t turn_session_hmackey_size(const turn_turnserver *server, const ts_
   return turn_auth_hmackey_size(server, ss->oauth);
 }
 
+/* Upper bound for temporary UDP state, also honoring shorter configured watchdogs. */
+#define TURN_UDP_PENDING_TIMEOUT 15
 int TURN_MAX_ALLOCATE_TIMEOUT = 60;
 int TURN_MAX_ALLOCATE_TIMEOUT_STUN_ONLY = 3;
 int TURN_DTLS_HALF_OPEN_TIMEOUT = 10;
@@ -1604,6 +1606,14 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
 
         } else {
 
+          if (get_ioa_socket_type(ss->client_socket) == UDP_SOCKET) {
+            /* Restore the normal recurring watchdog interval on promotion. */
+            if (TURN_MAX_ALLOCATE_TIMEOUT > TURN_UDP_PENDING_TIMEOUT) {
+              turn_session_refresh_to_be_allocated_timeout(ss);
+            }
+            ss->udp_challenge_pending = false;
+            turn_udp_pending_release(&ss->client_socket->udp_pending_slot);
+          }
           set_allocation_valid(alloc, 1);
 
           stun_tid_cpy(&(alloc->tid), tid);
@@ -1796,6 +1806,8 @@ static ts_ur_super_session *mobile_complete_transition(turn_turnserver *server, 
     return NULL;
   }
 
+  turn_udp_pending_release(&s->udp_pending_slot);
+
   /* Carry the resuming session's (refreshed) auth context onto the allocation
    * session; both hold the same owner credentials after the resume. The
    * allocation's quota charge stays with this session under the identity that
@@ -1815,10 +1827,7 @@ static ts_ur_super_session *mobile_complete_transition(turn_turnserver *server, 
  * allocation on the original/old path and reap the pending session. */
 static void mobile_abort_transition(turn_turnserver *server, ts_ur_super_session *orig_ss) {
   ts_ur_super_session *pending_ss = get_session_from_map(server, orig_ss->mobile_pending_resume);
-  orig_ss->mobile_pending_resume = 0;
-  orig_ss->mobile_transition_deadline = 0;
   if (pending_ss && pending_ss->mobile_resume_target == orig_ss->id) {
-    pending_ss->mobile_resume_target = 0;
     pending_ss->to_be_closed = true;
     /* An abandoned pending client may sit idle forever (it never sends on the new
      * path), and to_be_closed is only observed when a packet next arrives on the
@@ -1826,10 +1835,19 @@ static void mobile_abort_transition(turn_turnserver *server, ts_ur_super_session
      * transition opened, so re-arm it to reap the session from timer context. This
      * only schedules a timer, so it is safe during the map-iterating sweep (the
      * shutdown happens later, from the timer handler, not here). */
-    IOA_EVENT_DEL(pending_ss->to_be_allocated_timeout_ev);
-    pending_ss->to_be_allocated_timeout_ev =
+    ioa_timer_handle reap_timer =
         set_ioa_timer(server->e, 1, 0, client_to_be_allocated_timeout_handler, pending_ss, 0, "mobile_pending_reap");
+    if (!reap_timer) {
+      /* Keep the expired link so the next sweep can retry. Otherwise an idle
+       * pending socket has neither a watchdog nor a reachable transition. */
+      return;
+    }
+    IOA_EVENT_DEL(pending_ss->to_be_allocated_timeout_ev);
+    pending_ss->to_be_allocated_timeout_ev = reap_timer;
+    pending_ss->mobile_resume_target = 0;
   }
+  orig_ss->mobile_pending_resume = 0;
+  orig_ss->mobile_transition_deadline = 0;
 }
 
 static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss, stun_tid *tid, int *resp_constructed,
@@ -2040,7 +2058,7 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
             }
 
             if (postpone_reply) {
-
+              ss->udp_auth_pending = get_ioa_socket_type(ss->client_socket) == UDP_SOCKET;
               *no_response = 1;
 
             } else if (!(*err_code)) {
@@ -3639,6 +3657,23 @@ static void reject_wrong_realm(turn_turnserver *server, ts_ur_super_session *ss,
   write_client_connection(server, ss, reply, TTL_IGNORE, TOS_IGNORE);
 }
 
+/* Decide after dispatch (including deferred authentication), when the reply
+ * has been sent or discarded. Only a concrete continuation needs this tuple. */
+static bool should_reap_unallocated_udp(const ts_ur_super_session *ss) {
+  return ss && ss->client_socket && !ss->to_be_closed && !ioa_socket_tobeclosed(ss->client_socket) &&
+         get_ioa_socket_type(ss->client_socket) == UDP_SOCKET && !is_allocation_valid(&ss->alloc) &&
+         !ss->udp_auth_pending && !ss->udp_challenge_pending && !ss->mobile_resume_target;
+}
+
+static void finish_client_input(ts_ur_super_session *ss) {
+  if (should_reap_unallocated_udp(ss)) {
+    ss->to_be_closed = true;
+  }
+  if (ss->to_be_closed && ss->client_socket) {
+    set_ioa_socket_tobeclosed(ss->client_socket);
+  }
+}
+
 static void resume_processing_after_username_check(int success, turn_key_lookup_result key_lookup, int oauth,
                                                    uint64_t oauth_expiration_time, hmackey_t hmackey, password_t pwd,
                                                    turn_turnserver *server, uint64_t ctxkey, ioa_net_data *in_buffer,
@@ -3648,6 +3683,7 @@ static void resume_processing_after_username_check(int success, turn_key_lookup_
 
     ts_ur_super_session *ss = get_session_from_map(server, (turnsession_id)ctxkey);
     if (ss && ss->client_socket) {
+      ss->udp_auth_pending = false;
       ss->key_lookup_result = success ? TURN_KEY_LOOKUP_OK : key_lookup;
 
       if (server->oauth) {
@@ -3684,11 +3720,13 @@ static void resume_processing_after_username_check(int success, turn_key_lookup_
         read_client_connection(server, ss, in_buffer, 0, 0);
       }
 
+      finish_client_input(ss);
       close_ioa_socket_after_processing_if_necessary(ss->client_socket);
-
-      ioa_network_buffer_delete(server->e, in_buffer->nbh);
-      in_buffer->nbh = NULL;
     }
+    /* The lookup owns the saved packet even if its session timed out while
+     * authentication was in flight. */
+    ioa_network_buffer_delete(server->e, in_buffer->nbh);
+    in_buffer->nbh = NULL;
   }
 }
 
@@ -4276,6 +4314,8 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
           check_stun_auth(server, ss, &tid, resp_constructed, &err_code, &reason, in_buffer, nbh, method,
                           &message_integrity, &postpone_reply, can_resume);
           if (postpone_reply) {
+            ss->udp_auth_pending =
+                get_ioa_socket_type(ss->client_socket) == UDP_SOCKET && !is_allocation_valid(&ss->alloc);
             no_response = 1;
           }
           /* Pin origin only after the request was authenticated (MESSAGE-INTEGRITY validated). */
@@ -4474,13 +4514,6 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
     }
     if (turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket), 401)) {
       no_response = 1;
-      /* Stateless-nonce mode: a suppressed challenge leaves nothing for this
-       * session to do — the client will retry and be re-challenged from
-       * scratch — so drop the session state right away instead of letting it
-       * sit out the to-be-allocated timeout. */
-      if (turn_server_stateless_nonce_enabled(server) && !is_allocation_valid(get_allocation_ss(ss))) {
-        ss->to_be_closed = true;
-      }
     } else if (server->unauthenticated_401_response_cb) {
       server->unauthenticated_401_response_cb();
     }
@@ -4524,17 +4557,12 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
     *resp_constructed = 0;
   }
 
-  /* Stateless-nonce mode: a UDP session that only carried an auth challenge
-   * holds no state the client's retry will need (the nonce is recomputable),
-   * so schedule it for teardown once the challenge has been written. This is
-   * what bounds memory under spoofed-source floods that carry a (garbage)
-   * MESSAGE-INTEGRITY and therefore bypass the listener fast path. Sessions
-   * with a live allocation (e.g. an established client answering a stale-nonce
-   * challenge) are never torn down here. */
-  if (((err_code == 401) || (err_code == 438)) && *resp_constructed && !no_response &&
-      turn_server_stateless_nonce_enabled(server) && (get_ioa_socket_type(ss->client_socket) == UDP_SOCKET) &&
-      !is_allocation_valid(get_allocation_ss(ss))) {
-    ss->close_after_auth_challenge = true;
+  /* A retry needs a stored nonce only if a stateful challenge was issued.
+   * Merely generating a nonce during validation does not justify retention. */
+  if (*resp_constructed && (err_code == 401 || err_code == 438) && ss->nonce[0] &&
+      !turn_server_stateless_nonce_enabled(server) && get_ioa_socket_type(ss->client_socket) == UDP_SOCKET &&
+      !is_allocation_valid(&ss->alloc)) {
+    ss->udp_challenge_pending = true;
   }
 
   return 0;
@@ -4796,13 +4824,15 @@ int shutdown_client_connection(turn_turnserver *server, ts_ur_super_session *ss,
     ss->mobile_resume_target = 0;
   }
   if (ss->mobile_pending_resume) {
-    ts_ur_super_session *pend = get_session_from_map(server, ss->mobile_pending_resume);
-    if (pend && pend->mobile_resume_target == ss->id) {
-      pend->mobile_resume_target = 0;
-      pend->to_be_closed = true;
-    }
+    /* Final teardown is outside the session-map sweep. Close the pending
+     * session now: it has no watchdog, and its original owner is going away. */
+    ts_ur_super_session *pending_ss = get_session_from_map(server, ss->mobile_pending_resume);
     ss->mobile_pending_resume = 0;
     ss->mobile_transition_deadline = 0;
+    if (pending_ss && pending_ss->mobile_resume_target == ss->id) {
+      pending_ss->mobile_resume_target = 0;
+      shutdown_client_connection(server, pending_ss, 1, "original allocation closed during mobility transition");
+    }
   }
 
   if (eve(server->verbose)) {
@@ -4883,6 +4913,8 @@ static void client_to_be_allocated_timeout_handler(ioa_engine_handle e, void *ar
   ioa_socket_handle s = ss->client_socket;
 
   if (!s || ioa_socket_tobeclosed(s)) {
+    to_close = 1;
+  } else if (get_ioa_socket_type(s) == UDP_SOCKET && !is_allocation_valid(&ss->alloc)) {
     to_close = 1;
   } else if (get_ioa_socket_app_type(s) == HTTPS_CLIENT_SOCKET) {
     ;
@@ -4991,7 +5023,10 @@ static void client_ss_allocation_timeout_handler(ioa_engine_handle e, void *arg)
   }
 
   if (!get_relay_socket(a, AF_INET) && !get_relay_socket(a, AF_INET6)) {
-    shutdown_client_connection(server, ss, 0, "allocation timeout");
+    /* The relay is gone: this is final allocation expiry, even for a mobile
+     * session. A first-stage mobility close would retain a dead allocation
+     * and leave its pending transition socket alive. */
+    shutdown_client_connection(server, ss, 1, "allocation timeout");
   }
 
   FUNCEND;
@@ -5298,11 +5333,6 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
 
       const int ret = write_client_connection(server, ss, nbh, TTL_IGNORE, TOS_IGNORE);
 
-      if (ss->close_after_auth_challenge) {
-        ss->close_after_auth_challenge = false;
-        ss->to_be_closed = true;
-      }
-
       FUNCEND;
       return ret;
     } else {
@@ -5421,14 +5451,14 @@ static int attach_socket_to_session(turn_turnserver *server, ioa_socket_handle s
 
     if (ss->client_socket != s) {
 
-      IOA_CLOSE_SOCKET(ss->client_socket);
-
-      ss->client_socket = s;
-
+      /* Keep the allocation on its old socket until the new one is ready.
+       * On failure the caller closes s and releases its pending slot. */
       if (register_callback_on_ioa_socket(server->e, s, IOA_EV_READ, client_input_handler, ss, 0) < 0) {
         return -1;
       }
 
+      IOA_CLOSE_SOCKET(ss->client_socket);
+      ss->client_socket = s;
       set_ioa_socket_session(s, ss);
     }
 
@@ -5437,33 +5467,6 @@ static int attach_socket_to_session(turn_turnserver *server, ioa_socket_handle s
 
   FUNCEND;
   return ret;
-}
-
-bool turn_should_reap_unallocated_noauth_udp(const turn_turnserver *server, const ts_ur_super_session *ss) {
-  if (!server || !ss || !ss->client_socket) {
-    return false;
-  }
-  /* A non-long-term UDP session stores no challenge nonce. If this first
-   * datagram did not create an allocation, the to-be-allocated watchdog would
-   * hold the session for TURN_MAX_ALLOCATE_TIMEOUT with nothing to resume. A
-   * mobility resume is the exception: the new 5-tuple stays linked to the
-   * allocation that still lives on the original session. */
-  if (ss->to_be_closed || ioa_socket_tobeclosed(ss->client_socket)) {
-    return false;
-  }
-  if (get_ioa_socket_type(ss->client_socket) != UDP_SOCKET) {
-    return false;
-  }
-  if (server->ct == TURN_CREDENTIALS_LONG_TERM) {
-    return false;
-  }
-  if (is_allocation_valid(&(ss->alloc))) {
-    return false;
-  }
-  if (ss->mobile_resume_target != 0) {
-    return false;
-  }
-  return true;
 }
 
 void turn_session_refresh_to_be_allocated_timeout(ts_ur_super_session *ss) {
@@ -5480,9 +5483,17 @@ void turn_session_refresh_to_be_allocated_timeout(ts_ur_super_session *ss) {
     at = TURN_MAX_ALLOCATE_TIMEOUT_STUN_ONLY;
   }
 
-  IOA_EVENT_DEL(ss->to_be_allocated_timeout_ev);
-  ss->to_be_allocated_timeout_ev = set_ioa_timer(server->e, at, 0, client_to_be_allocated_timeout_handler, ss, 1,
-                                                 "client_to_be_allocated_timeout_handler");
+  /* Keep the previous watchdog until its replacement is armed. */
+  ioa_timer_handle next = set_ioa_timer(server->e, at, 0, client_to_be_allocated_timeout_handler, ss, 1,
+                                        "client_to_be_allocated_timeout_handler");
+  if (next) {
+    IOA_EVENT_DEL(ss->to_be_allocated_timeout_ev);
+    ss->to_be_allocated_timeout_ev = next;
+  }
+}
+
+static int udp_pending_timeout(int configured) {
+  return configured > 0 && configured < TURN_UDP_PENDING_TIMEOUT ? configured : TURN_UDP_PENDING_TIMEOUT;
 }
 
 int open_client_connection_session(turn_turnserver *server, struct socket_message *sm) {
@@ -5506,6 +5517,7 @@ int open_client_connection_session(turn_turnserver *server, struct socket_messag
 
   set_ioa_socket_session(ss->client_socket, ss);
 
+  const bool udp = get_ioa_socket_type(ss->client_socket) == UDP_SOCKET;
   int at = TURN_MAX_ALLOCATE_TIMEOUT;
   if (*(server->stun_only)) {
     at = TURN_MAX_ALLOCATE_TIMEOUT_STUN_ONLY;
@@ -5513,18 +5525,23 @@ int open_client_connection_session(turn_turnserver *server, struct socket_messag
     at = TURN_DTLS_HALF_OPEN_TIMEOUT;
   }
 
-  IOA_EVENT_DEL(ss->to_be_allocated_timeout_ev);
+  if (udp) {
+    at = udp_pending_timeout(at);
+  }
   ss->to_be_allocated_timeout_ev = set_ioa_timer(server->e, at, 0, client_to_be_allocated_timeout_handler, ss, 1,
                                                  "client_to_be_allocated_timeout_handler");
+  if (udp && (ret < 0 || !ss->to_be_allocated_timeout_ev || !sm->nd.nbh)) {
+    /* Consume the socket like ordinary initial-packet teardown. The caller
+     * still owns any unread network buffer. */
+    shutdown_client_connection(server, ss, 1, "UDP session setup failed");
+    sm->s = NULL;
+    return 0;
+  }
 
   if (sm->nd.nbh) {
     client_input_handler(ss->client_socket, IOA_EV_READ, &(sm->nd), ss, sm->can_resume);
     ioa_network_buffer_delete(server->e, sm->nd.nbh);
     sm->nd.nbh = NULL;
-
-    if ((ret == 0) && turn_should_reap_unallocated_noauth_udp(server, ss)) {
-      ss->to_be_closed = true;
-    }
 
     /* The initial packet may have scheduled this brand-new session for
      * teardown (e.g. a stateless-nonce auth challenge, issue #1999). Nothing
@@ -5686,15 +5703,14 @@ static void client_input_handler(ioa_socket_handle s, int event_type, ioa_net_da
     return;
   }
 
-  read_client_connection(server, ss, data, can_resume, 1);
-
-  if (ss->to_be_closed) {
-    if (server->verbose) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "client socket to be closed in client handler: ss=%p (session %018llu)\n", ss,
-                    (unsigned long long)(ss->id));
-    }
-    set_ioa_socket_tobeclosed(s);
+  /* One outstanding lookup per unallocated tuple. Retransmissions must
+   * not replace pending credentials or restart the watchdog. */
+  if (ss->udp_auth_pending) {
+    return;
   }
+
+  read_client_connection(server, ss, data, can_resume, 1);
+  finish_client_input(ss);
 }
 
 ///////////////////////////////////////////////////////////

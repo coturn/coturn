@@ -81,6 +81,12 @@ jobs:
         working-directory: examples/
       - run: ./run_tests_mobile.sh
         working-directory: examples/
+      - run: RELAY_THREADS=2 ./run_tests_mobile.sh
+        working-directory: examples/
+      - run: ./run_tests_mobility_cross_thread.sh
+        working-directory: examples/
+      - run: ./run_tests_mobility_original_delete.sh
+        working-directory: examples/
       - run: ./run_tests_prom.sh
         working-directory: examples/
         if: ${{ contains(matrix.os, 'ubuntu') }}
@@ -90,6 +96,12 @@ jobs:
       - run: ./run_tests_mobility_quota.sh
         working-directory: examples/
       - run: ./run_tests_mobility_resume_flood.sh
+        working-directory: examples/
+      - run: ./run_tests_udp_pending_isolation.sh
+        working-directory: examples/
+      - run: ./run_tests_pending_shutdown.sh
+        working-directory: examples/
+      - run: ./run_tests_preauth_session_reaping.sh
         working-directory: examples/
       - run: ./run_tests_stateless_binding.sh
         working-directory: examples/

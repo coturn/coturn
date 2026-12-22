@@ -260,6 +260,7 @@ struct _ioa_socket {
    * lets close_ioa_socket() release a slot for a handshake that never
    * completed. Zero-initialized by the calloc() every ioa_socket gets. */
   bool dtls_half_open;
+  uint32_t udp_pending_slot; /* Owned until promotion, transfer or socket close. */
   int done;
   ts_ur_super_session *session;
   int current_df_relay_flag;
@@ -318,6 +319,7 @@ ioa_socket_handle mp_get_socket(ioa_engine_handle e, int af);
 uint16_t mp_get_port(ioa_engine_handle e, int af);
 
 #include "turn_dtls_half_open.h"
+#include "turn_udp_pending.h"
 
 /* engine handling */
 
