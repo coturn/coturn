@@ -87,8 +87,28 @@ static void test_response_built_with_wrapper_round_trips(void) {
   TEST_ASSERT_TRUE(addr_eq(&expected, &from_cpp));
 }
 
+static void test_empty_attribute_from_iterator_and_setter(void) {
+  uint8_t buf[512] = {0};
+  size_t len = 0;
+  stun_init_request_str(STUN_METHOD_ALLOCATE, buf, &len);
+  TEST_ASSERT_TRUE(stun_attr_add_str(buf, &len, STUN_ATTRIBUTE_DONT_FRAGMENT, NULL, 0));
+  turn::StunAttrIterator iter(buf, len, STUN_ATTRIBUTE_DONT_FRAGMENT);
+  turn::StunAttr attr(iter);
+  size_t size = 1;
+  TEST_ASSERT_NOT_NULL(attr.getRawValue(size));
+  TEST_ASSERT_EQUAL_size_t(0, size);
+
+  uint8_t value = 42;
+  attr.setRawValue(&value, 1);
+  attr.setRawValue(NULL, 0);
+  size = 1;
+  TEST_ASSERT_NOT_NULL(attr.getRawValue(size));
+  TEST_ASSERT_EQUAL_size_t(0, size);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_empty_attribute_from_iterator_and_setter);
   RUN_TEST(test_xor_mapped_address_ipv6);
   RUN_TEST(test_xor_relayed_address_ipv6);
   RUN_TEST(test_xor_mapped_address_ipv4);

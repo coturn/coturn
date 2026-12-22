@@ -1,3 +1,4 @@
+#include "../src/apps/oauth/oauth_token_input.h"
 #include "apputils.h"
 #include "ns_turn_msg.h"
 
@@ -102,8 +103,33 @@ static void test_oauth_key_requires_enough_bytes_for_algorithm(void) {
   TEST_ASSERT_EQUAL_size_t(16, key.as_rs_key_size);
 }
 
+static void test_oauth_token_input_rejects_malformed_base64(void) {
+  encoded_oauth_token token = {0};
+  TEST_ASSERT_FALSE(decode_token_input("abc", &token));
+}
+
+static void test_oauth_token_input_size_limit(void) {
+  encoded_oauth_token token = {0};
+  unsigned char bytes[sizeof(token.token) + 1];
+  memset(bytes, 0x5a, sizeof(bytes));
+  size_t len;
+  char *encoded = base64_encode(bytes, sizeof(token.token), &len);
+  TEST_ASSERT_NOT_NULL(encoded);
+  TEST_ASSERT_TRUE(decode_token_input(encoded, &token));
+  free(encoded);
+  TEST_ASSERT_EQUAL_size_t(sizeof(token.token), token.size);
+  TEST_ASSERT_EQUAL_MEMORY(bytes, token.token, token.size);
+
+  encoded = base64_encode(bytes, sizeof(bytes), &len);
+  TEST_ASSERT_NOT_NULL(encoded);
+  TEST_ASSERT_FALSE(decode_token_input(encoded, &token));
+  free(encoded);
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_oauth_token_input_rejects_malformed_base64);
+  RUN_TEST(test_oauth_token_input_size_limit);
   RUN_TEST(test_decode_roundtrips_ascii);
   RUN_TEST(test_decode_high_bit_bytes_are_not_oob);
   RUN_TEST(test_decode_one_padding_char);

@@ -39,6 +39,7 @@
 
 #include "apputils.h"
 #include "stun_buffer.h"
+#include "oauth_token_input.h"
 
 #if defined(__unix__)
 #include <unistd.h>
@@ -138,10 +139,10 @@ static int validate_decode_token(const char *server_name, const oauth_key key, c
   encoded_oauth_token etoken;
   memset(&etoken, 0, sizeof(etoken));
 
-  const size_t base64encoded_etoken_length = strlen(base64encoded_etoken);
-  unsigned char *tmp = base64_decode(base64encoded_etoken, base64encoded_etoken_length, &etoken.size);
-  memcpy(etoken.token, tmp, etoken.size);
-  free(tmp);
+  if (!decode_token_input(base64encoded_etoken, &etoken)) {
+    fprintf(stderr, "%s: invalid or oversized encoded oauth token\n", __FUNCTION__);
+    return -1;
+  }
 
   if (!decode_oauth_token((const uint8_t *)server_name, &etoken, &key, dot)) {
     fprintf(stderr, "%s: cannot decode oauth token\n", __FUNCTION__);
@@ -332,20 +333,30 @@ int main(int argc, char **argv) {
     case 'o':
       // token-nonce
       nonce_val = (char *)base64_decode(optarg, strlen(optarg), &nonce_size);
+      if (!nonce_val) {
+        fprintf(stderr, "Invalid base64 nonce value!\n");
+        exit(1);
+      }
       if (nonce_size > OAUTH_GCM_NONCE_SIZE) {
         nonce_size = OAUTH_GCM_NONCE_SIZE;
       }
       strncpy(gcm_nonce, nonce_val, nonce_size);
       gcm_nonce[nonce_size] = '\0';
+      free(nonce_val);
       break;
     case 'p':
       // token-mac-key
       mac_key_val = (char *)base64_decode(optarg, strlen(optarg), &mac_key_size);
+      if (!mac_key_val) {
+        fprintf(stderr, "Invalid base64 token-mac-key value!\n");
+        exit(1);
+      }
       if (mac_key_size > OAUTH_MAC_KEY_SIZE) {
         mac_key_size = OAUTH_MAC_KEY_SIZE;
       }
       strncpy(mac_key, mac_key_val, mac_key_size);
       mac_key[mac_key_size] = '\0';
+      free(mac_key_val);
       break;
     case 'q':
       // token-timestamp

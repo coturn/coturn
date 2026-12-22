@@ -524,8 +524,15 @@ void reset_rtpprintf(void) {
 #define set_log_file_name(base, f) set_log_file_name_func(base, f, sizeof(f))
 
 static void set_log_file_name_func(char *base, char *f, size_t fsz) {
+  if (!f || fsz == 0) {
+    return;
+  }
+  if (!base) {
+    f[0] = '\0';
+    return;
+  }
   if (simple_log) {
-    strncpy(f, base, fsz);
+    snprintf(f, fsz, "%s", base);
     return;
   }
 
@@ -535,6 +542,12 @@ static void set_log_file_name_func(char *base, char *f, size_t fsz) {
   get_date(logdate, sizeof(logdate));
 
   char *base1 = strdup(base);
+  if (!tail || !base1) {
+    free(tail);
+    free(base1);
+    snprintf(f, fsz, "%s", base);
+    return;
+  }
 
   int len = (int)strlen(base1);
 
@@ -553,12 +566,18 @@ static void set_log_file_name_func(char *base, char *f, size_t fsz) {
     if (base1[len] == '/') {
       break;
     } else if (base1[len] == '.') {
-      free(tail);
-      tail = strdup(base1 + len);
+      char *new_tail = strdup(base1 + len);
+      if (new_tail) {
+        free(tail);
+        tail = new_tail;
+      }
       base1[len] = 0;
       if (strlen(tail) < 2) {
-        free(tail);
-        tail = strdup(".log");
+        new_tail = strdup(".log");
+        if (new_tail) {
+          free(tail);
+          tail = new_tail;
+        }
       }
       break;
     }
@@ -567,9 +586,9 @@ static void set_log_file_name_func(char *base, char *f, size_t fsz) {
 
   len = (int)strlen(base1);
   if (len > 0 && (base1[len - 1] != '/') && (base1[len - 1] != '-') && (base1[len - 1] != '_')) {
-    snprintf(f, FILE_STR_LEN, "%s_%s%s", base1, logdate, tail);
+    snprintf(f, fsz, "%s_%s%s", base1, logdate, tail);
   } else {
-    snprintf(f, FILE_STR_LEN, "%s%s%s", base1, logdate, tail);
+    snprintf(f, fsz, "%s%s%s", base1, logdate, tail);
   }
 
   free(base1);
