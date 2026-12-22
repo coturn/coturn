@@ -39,6 +39,7 @@
 
 #include "apputils.h"
 #include "stun_buffer.h"
+#include "oauth_token_input.h"
 
 #if defined(__unix__)
 #include <unistd.h>
@@ -138,15 +139,10 @@ static int validate_decode_token(const char *server_name, const oauth_key key, c
   encoded_oauth_token etoken;
   memset(&etoken, 0, sizeof(etoken));
 
-  const size_t base64encoded_etoken_length = strlen(base64encoded_etoken);
-  unsigned char *tmp = base64_decode(base64encoded_etoken, base64encoded_etoken_length, &etoken.size);
-  if (!tmp || etoken.size > sizeof(etoken.token)) {
-    free(tmp);
+  if (!decode_token_input(base64encoded_etoken, &etoken)) {
     fprintf(stderr, "%s: invalid or oversized encoded oauth token\n", __FUNCTION__);
     return -1;
   }
-  memcpy(etoken.token, tmp, etoken.size);
-  free(tmp);
 
   if (!decode_oauth_token((const uint8_t *)server_name, &etoken, &key, dot)) {
     fprintf(stderr, "%s: cannot decode oauth token\n", __FUNCTION__);
