@@ -135,9 +135,16 @@ static void test_shutdown_skips_sessions_closed_by_mobility_cleanup(void) {
 }
 
 static void test_shutdown_discards_queued_relay_sockets_and_auth_buffers(void) {
-  struct evbuffer *outbound = evbuffer_new();
+  TEST_ASSERT_EQUAL_INT(0, evthread_use_pthreads());
+  struct event_base *base = event_base_new();
+  struct bufferevent *relay_pair[2] = {0};
+  struct bufferevent *auth_pair[2] = {0};
+  TEST_ASSERT_NOT_NULL(base);
+  TEST_ASSERT_EQUAL_INT(0, bufferevent_pair_new(base, TURN_BUFFEREVENTS_OPTIONS, relay_pair));
+  TEST_ASSERT_EQUAL_INT(0, bufferevent_pair_new(base, TURN_BUFFEREVENTS_OPTIONS, auth_pair));
+  struct evbuffer *outbound = bufferevent_get_output(relay_pair[0]);
   struct evbuffer *inbound = evbuffer_new();
-  struct evbuffer *auth_queue = evbuffer_new();
+  struct evbuffer *auth_queue = bufferevent_get_output(auth_pair[0]);
   TEST_ASSERT_NOT_NULL(outbound);
   TEST_ASSERT_NOT_NULL(inbound);
   TEST_ASSERT_NOT_NULL(auth_queue);
@@ -173,9 +180,12 @@ static void test_shutdown_discards_queued_relay_sockets_and_auth_buffers(void) {
   TEST_ASSERT_EQUAL_size_t(0, evbuffer_get_length(outbound));
   TEST_ASSERT_EQUAL_size_t(0, evbuffer_get_length(inbound));
   TEST_ASSERT_EQUAL_size_t(0, evbuffer_get_length(auth_queue));
-  evbuffer_free(outbound);
   evbuffer_free(inbound);
-  evbuffer_free(auth_queue);
+  bufferevent_free(relay_pair[0]);
+  bufferevent_free(relay_pair[1]);
+  bufferevent_free(auth_pair[0]);
+  bufferevent_free(auth_pair[1]);
+  event_base_free(base);
 }
 
 void tearDown(void) {

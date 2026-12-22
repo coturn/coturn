@@ -1681,6 +1681,7 @@ static void discard_queued_relay_messages(struct evbuffer *queue) {
   if (!queue) {
     return;
   }
+  evbuffer_unfreeze(queue, 1);
   struct message_to_relay message;
   while (evbuffer_get_length(queue) >= sizeof(message)) {
     if (evbuffer_remove(queue, &message, sizeof(message)) != sizeof(message)) {
@@ -1710,6 +1711,7 @@ static void discard_queued_auth_messages(struct evbuffer *queue) {
   if (!queue) {
     return;
   }
+  evbuffer_unfreeze(queue, 1);
   struct auth_message *message = NULL;
   while (evbuffer_get_length(queue) >= sizeof(message)) {
     if (evbuffer_remove(queue, &message, sizeof(message)) != sizeof(message)) {
