@@ -688,10 +688,8 @@ static int send_socket_to_relay(turnserver_id id, uint64_t cid, stun_tid *tid, i
   if (ret == 0) {
 
     struct evbuffer *output = bufferevent_get_output(rs->out_buf);
-    if (output) {
-      evbuffer_add(output, &sm, sizeof(struct message_to_relay));
-    } else {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Empty output buffer\n", __FUNCTION__);
+    if (!output || evbuffer_add(output, &sm, sizeof(sm)) < 0) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Cannot queue relay message\n", __FUNCTION__);
       ret = -1;
       s_to_delete = s;
     }
@@ -1642,31 +1640,88 @@ void setup_server(void) {
 }
 
 typedef struct {
-  ts_ur_super_session *session;
-} shutdown_session_pick;
+  ur_map_key_type *ids;
+  size_t count;
+} shutdown_session_ids;
 
-static bool pick_shutdown_session(ur_map_key_type key, ur_map_value_type value, void *arg) {
-  UNUSED_ARG(key);
-  shutdown_session_pick *pick = (shutdown_session_pick *)arg;
-  pick->session = (ts_ur_super_session *)value;
-  return true;
+static bool collect_shutdown_session_id(ur_map_key_type key, ur_map_value_type value, void *arg) {
+  UNUSED_ARG(value);
+  shutdown_session_ids *sessions = (shutdown_session_ids *)arg;
+  sessions->ids[sessions->count++] = key;
+  return false;
 }
 
-/* Worker loops have stopped, so each relay session can be torn down on this
- * thread. Pick outside shutdown_client_connection(): it removes map entries. */
+/* Snapshot keys because closing an allocation can recursively close a mobility
+ * session. Looking each key up again avoids retaining pointers to freed peers. */
 static void drain_relay_sessions(turn_turnserver *server) {
-  while (server && server->sessions_map && ur_map_size(server->sessions_map)) {
-    shutdown_session_pick pick = {0};
-    ur_map_foreach_arg(server->sessions_map, pick_shutdown_session, &pick);
-    if (!pick.session) {
+  if (!server || !server->sessions_map) {
+    return;
+  }
+  const size_t count = ur_map_size(server->sessions_map);
+  if (!count) {
+    return;
+  }
+  shutdown_session_ids sessions = {.ids = turn_calloc(count, sizeof(*sessions.ids))};
+  ur_map_foreach_arg(server->sessions_map, collect_shutdown_session_id, &sessions);
+  for (size_t i = 0; i < sessions.count; ++i) {
+    ur_map_value_type value = 0;
+    if (ur_map_get(server->sessions_map, sessions.ids[i], &value) && value) {
+      shutdown_client_connection(server, (ts_ur_super_session *)value, 1, "Server shutdown");
+    }
+  }
+  free(sessions.ids);
+  if (ur_map_size(server->sessions_map)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Could not drain every relay session during shutdown\n");
+  }
+}
+
+/* Bufferevent pairs can retain messages after their worker loops stop. The
+ * sender transferred ownership when it enqueued each complete message. */
+static void discard_queued_relay_messages(struct evbuffer *queue) {
+  if (!queue) {
+    return;
+  }
+  struct message_to_relay message;
+  while (evbuffer_get_length(queue) >= sizeof(message)) {
+    if (evbuffer_remove(queue, &message, sizeof(message)) != sizeof(message)) {
       break;
     }
-    const size_t before = ur_map_size(server->sessions_map);
-    shutdown_client_connection(server, pick.session, 1, "Server shutdown");
-    if (ur_map_size(server->sessions_map) >= before) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Could not drain relay session during shutdown\n");
+    switch (message.t) {
+    case RMT_SOCKET:
+    case RMT_MOBILE_SOCKET:
+      ioa_network_buffer_delete(NULL, message.m.sm.nd.nbh);
+      IOA_CLOSE_SOCKET(message.m.sm.s);
+      break;
+    case RMT_CB_SOCKET:
+      ioa_network_buffer_delete(NULL, message.m.cb_sm.nd.nbh);
+      IOA_CLOSE_SOCKET(message.m.cb_sm.s);
+      break;
+    case RMT_CANCEL_SESSION:
+    case RMT_UNKNOWN:
       break;
     }
+  }
+  if (evbuffer_get_length(queue)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Incomplete relay message during shutdown\n");
+  }
+}
+
+static void discard_queued_auth_messages(struct evbuffer *queue) {
+  if (!queue) {
+    return;
+  }
+  struct auth_message *message = NULL;
+  while (evbuffer_get_length(queue) >= sizeof(message)) {
+    if (evbuffer_remove(queue, &message, sizeof(message)) != sizeof(message)) {
+      break;
+    }
+    if (message) {
+      ioa_network_buffer_delete(NULL, message->in_buffer.nbh);
+      free(message);
+    }
+  }
+  if (evbuffer_get_length(queue)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Incomplete authentication message during shutdown\n");
   }
 }
 
@@ -1713,7 +1768,20 @@ void shutdown_server(void) {
 
   for (size_t i = 0; i < get_real_general_relay_servers_number(); ++i) {
     if (general_relay_servers[i]) {
-      drain_relay_sessions(&general_relay_servers[i]->server);
+      struct relay_server *rs = general_relay_servers[i];
+      discard_queued_relay_messages(bufferevent_get_output(rs->out_buf));
+      discard_queued_relay_messages(bufferevent_get_input(rs->in_buf));
+      discard_queued_auth_messages(bufferevent_get_output(rs->auth_out_buf));
+      discard_queued_auth_messages(bufferevent_get_input(rs->auth_in_buf));
+      drain_relay_sessions(&rs->server);
+    }
+  }
+  for (authserver_id sn = 1; sn < authserver_number; ++sn) {
+    if (authserver[sn].out_buf) {
+      discard_queued_auth_messages(bufferevent_get_output(authserver[sn].out_buf));
+    }
+    if (authserver[sn].in_buf) {
+      discard_queued_auth_messages(bufferevent_get_input(authserver[sn].in_buf));
     }
   }
 

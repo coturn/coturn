@@ -163,16 +163,19 @@ static void test_shared_relay_survives_peer_send_error_and_close_check(void) {
   e->mp_sock_v4 = relay;
   e->mp_enabled = 1;
 
-  /* A port-zero UDP send is accepted on some kernels. Force the failure
-   * without depending on platform-specific destination validation. */
+  /* A pipe has a valid descriptor but sendto() rejects it as a socket. */
+  int pipe_fds[2];
+  TEST_ASSERT_EQUAL_INT(0, pipe(pipe_fds));
   const evutil_socket_t valid_fd = relay->fd;
-  relay->fd = -1;
+  relay->fd = pipe_fds[1];
   ioa_network_buffer_handle nbh = ioa_network_buffer_allocate(e);
   TEST_ASSERT_NOT_NULL(nbh);
   ioa_network_buffer_data(nbh)[0] = 42;
   ioa_network_buffer_set_size(nbh, 1);
   TEST_ASSERT_TRUE(send_data_from_ioa_socket_nbh(relay, &peer, nbh, TTL_IGNORE, TOS_IGNORE, NULL) < 0);
   relay->fd = valid_fd;
+  close(pipe_fds[0]);
+  close(pipe_fds[1]);
   TEST_ASSERT_FALSE(ioa_socket_tobeclosed(relay));
 
   /* The close check must also guard against a flag set by another path. */
