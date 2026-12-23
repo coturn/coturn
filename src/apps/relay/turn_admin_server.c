@@ -1259,11 +1259,17 @@ static void cliserver_input_handler(struct evconnlistener *l, evutil_socket_t fd
 /* Log the request line only: the headers and the POST body carry admin credentials
  * (the logon "pwd" field, "add_secret", "oauth_ikm"). */
 static const char *turn_http_request_line(const char *request, char *buf, size_t buf_size) {
+  if (!buf_size) {
+    return buf;
+  }
   size_t len = strcspn(request, "\r\n");
   if (len >= buf_size) {
     len = buf_size - 1;
   }
-  memcpy(buf, request, len);
+  for (size_t i = 0; i < len; ++i) {
+    const unsigned char c = (unsigned char)request[i];
+    buf[i] = (c >= 0x20 && c <= 0x7e) ? (char)c : '?';
+  }
   buf[len] = 0;
   return buf;
 }
@@ -3428,6 +3434,50 @@ static void handle_update_request(ioa_socket_handle s, struct http_request *hr) 
 #define ADMIN_LOGON_MAX_FAILURES (5)
 #define ADMIN_LOGON_LOCKOUT_SECS (30)
 #define ADMIN_LOGON_WINDOW_SECS (60)
+#define ADMIN_LOGON_ACCOUNT_BUCKETS (1024)
+
+/* Fixed buckets cannot be evicted by cycling usernames. Hash collisions share
+ * a budget, which may throttle two names but cannot grant extra guesses. */
+struct admin_logon_account_entry {
+  int failures;
+  turn_time_t window_start;
+  turn_time_t lockout_until;
+};
+
+static struct admin_logon_account_entry admin_logon_accounts[ADMIN_LOGON_ACCOUNT_BUCKETS];
+
+static size_t admin_logon_account_bucket(const char *uname) {
+  uint64_t hash = UINT64_C(14695981039346656037);
+  for (const unsigned char *p = (const unsigned char *)uname; *p; ++p) {
+    hash = (hash ^ *p) * UINT64_C(1099511628211);
+  }
+  return (size_t)(hash % ADMIN_LOGON_ACCOUNT_BUCKETS);
+}
+
+static bool admin_logon_account_is_locked(const char *uname) {
+  const turn_time_t now = turn_time();
+  TURN_MUTEX_LOCK(&admin_logon_throttle_mutex);
+  const struct admin_logon_account_entry *e = &admin_logon_accounts[admin_logon_account_bucket(uname)];
+  const bool locked = e->lockout_until != 0 && turn_time_before(now, e->lockout_until);
+  TURN_MUTEX_UNLOCK(&admin_logon_throttle_mutex);
+  return locked;
+}
+
+static void admin_logon_account_record_failure(const char *uname) {
+  const turn_time_t now = turn_time();
+  TURN_MUTEX_LOCK(&admin_logon_throttle_mutex);
+  struct admin_logon_account_entry *e = &admin_logon_accounts[admin_logon_account_bucket(uname)];
+  if (!e->window_start || !turn_time_before(now, e->window_start + ADMIN_LOGON_WINDOW_SECS)) {
+    e->failures = 0;
+    e->window_start = now;
+  }
+  if (++e->failures >= ADMIN_LOGON_MAX_FAILURES) {
+    e->lockout_until = now + ADMIN_LOGON_LOCKOUT_SECS;
+    e->failures = 0;
+    e->window_start = now;
+  }
+  TURN_MUTEX_UNLOCK(&admin_logon_throttle_mutex);
+}
 
 struct admin_logon_throttle_entry {
   ioa_addr addr;
@@ -3521,9 +3571,9 @@ static void handle_logon_request(ioa_socket_handle s, struct http_request *hr) {
     }
 
     if (!(as->as_ok) && uname && is_secure_string((const uint8_t *)uname, 1) && pwd) {
-      if (admin_logon_is_locked(src)) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING,
-                      "%s: HTTPS admin logon rejected: too many failed attempts from source address\n", __FUNCTION__);
+      if (admin_logon_is_locked(src) || admin_logon_account_is_locked(uname)) {
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "%s: HTTPS admin logon rejected: too many failed attempts\n",
+                      __FUNCTION__);
         return;
       }
       const turn_dbdriver_t *dbd = get_dbdriver();
@@ -3544,6 +3594,7 @@ static void handle_logon_request(ioa_socket_handle s, struct http_request *hr) {
         admin_logon_record_success(src);
       } else {
         admin_logon_record_failure(src);
+        admin_logon_account_record_failure(uname);
       }
     }
   }
@@ -3585,7 +3636,9 @@ static void handle_https(ioa_socket_handle s, ioa_network_buffer_handle nbh) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: wrong HTTPS request (I cannot parse it)\n", __FUNCTION__);
       write_https_logon_page(s);
     } else {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: HTTPS request, path %s\n", __FUNCTION__, hr->path);
+      char logged_path[256] = {0};
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: HTTPS request, path %s\n", __FUNCTION__,
+                    turn_http_request_line(hr->path ? hr->path : "", logged_path, sizeof(logged_path)));
 
       const AS_FORM form = get_form(hr->path);
 

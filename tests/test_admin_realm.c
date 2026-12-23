@@ -164,8 +164,45 @@ static void test_invalid_ids(void) {
   TEST_ASSERT_EQUAL_INT(503, status);
 }
 
+static void test_log_request_line_neutralizes_control_bytes(void) {
+  char line[64];
+  TEST_ASSERT_EQUAL_STRING(
+      "GET /?x=?[2J?]0;bad? HTTP/1.1",
+      turn_http_request_line("GET /?x=\x1b[2J\x1b]0;bad\a HTTP/1.1\r\nForged: yes", line, sizeof(line)));
+  TEST_ASSERT_EQUAL_STRING("POST /logon HTTP/1.1",
+                           turn_http_request_line("POST /logon HTTP/1.1\r\npwd=secret", line, sizeof(line)));
+  char short_line[5];
+  TEST_ASSERT_EQUAL_STRING("GET ", turn_http_request_line("GET /long", short_line, sizeof(short_line)));
+}
+
+static void test_account_throttle_survives_source_rotation(void) {
+  TURN_MUTEX_INIT(&admin_logon_throttle_mutex);
+  memset(admin_logon_accounts, 0, sizeof(admin_logon_accounts));
+  memset(admin_logon_throttle, 0, sizeof(admin_logon_throttle));
+  const char *uname = "admin";
+  for (int i = 0; i < ADMIN_LOGON_MAX_FAILURES; ++i) {
+    char ip[32];
+    ioa_addr source;
+    snprintf(ip, sizeof(ip), "127.0.0.%d", i + 2);
+    TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)ip, 0, &source));
+    TEST_ASSERT_FALSE(admin_logon_is_locked(&source));
+    TEST_ASSERT_FALSE(admin_logon_account_is_locked(uname));
+    admin_logon_record_failure(&source);
+    admin_logon_account_record_failure(uname);
+  }
+  TEST_ASSERT_TRUE(admin_logon_account_is_locked(uname));
+  TEST_ASSERT_FALSE(admin_logon_account_is_locked("another-admin"));
+  ioa_addr successful_source;
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"127.0.0.9", 0, &successful_source));
+  admin_logon_record_success(&successful_source);
+  /* A successful login from another source must not erase this budget. */
+  TEST_ASSERT_TRUE(admin_logon_account_is_locked(uname));
+}
+
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_log_request_line_neutralizes_control_bytes);
+  RUN_TEST(test_account_throttle_survives_source_rotation);
   RUN_TEST(test_policy_writes_require_superuser);
   RUN_TEST(test_scope_from_authenticated_account);
   RUN_TEST(test_invalid_ids);

@@ -176,7 +176,7 @@ static void test_get_admin_user_roundtrip(void) {
   memset(pwd, 0, sizeof(pwd));
   memset(realm, 0, sizeof(realm));
   int r = db->get_admin_user((const uint8_t *)"wadmin", realm, pwd);
-  assert_prepared("select realm,password from admin_user where name=?", 1);
+  assert_prepared("select realm,password from admin_user where name=? and binary name=binary ?", 2);
   TEST_ASSERT_EQUAL_INT(0, r);
   TEST_ASSERT_EQUAL_STRING("wadmin", mystub_param(0));
   TEST_ASSERT_EQUAL_STRING("north.gov", (char *)realm);

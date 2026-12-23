@@ -38,8 +38,8 @@
 #include "ns_turn_utils.h"
 
 #include "apputils.h"
-#include "stun_buffer.h"
 #include "oauth_token_input.h"
+#include "stun_buffer.h"
 
 #if defined(__unix__)
 #include <unistd.h>
