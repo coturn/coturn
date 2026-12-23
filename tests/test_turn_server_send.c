@@ -33,6 +33,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 /* The server core logs through this instead of the default logger, so a test
  * can assert on a log line. ns_turn_utils.h keeps a TURN_LOG_FUNC that is
@@ -2535,6 +2536,33 @@ static void test_session_info_preserves_64_bit_traffic(void) {
   turn_session_info_clean(&info);
 }
 
+/* A large allocation must produce a complete, deduplicated admin snapshot. */
+static void test_session_info_copies_many_channel_peers(void) {
+  struct turn_session_info info = {0};
+  turn_permission_slot *slot = &ss.alloc.addr_to_perm.table[0].main_slots[0];
+  ss.alloc.is_valid = true;
+  ss.quota.charged = true;
+  slot->info.allocated = true;
+  make_addr(&slot->info.addr, "8.0.0.1", 0);
+  lm_map_init(&slot->info.chns);
+  for (int port = 1000; port < 5090; ++port) {
+    TEST_ASSERT_TRUE(lm_map_put(&slot->info.chns, port, slot));
+  }
+
+  TEST_ASSERT_EQUAL_INT(0, turn_session_info_copy_from(&info, &ss));
+  TEST_ASSERT_EQUAL_UINT(TURN_MAIN_PEERS_ARRAY_SIZE, info.main_peers_size);
+  TEST_ASSERT_EQUAL_UINT(4091 - TURN_MAIN_PEERS_ARRAY_SIZE, info.extra_peers_size);
+  turn_session_info_clean(&info);
+
+  const clock_t start = clock();
+  for (int i = 0; i < 100; ++i) {
+    TEST_ASSERT_EQUAL_INT(0, turn_session_info_copy_from(&info, &ss));
+    turn_session_info_clean(&info);
+  }
+  TEST_ASSERT_TRUE((double)(clock() - start) / CLOCKS_PER_SEC < 2.0);
+  lm_map_clean(&slot->info.chns);
+}
+
 const char *get_ioa_socket_tls_method(ioa_socket_handle s) {
   UNUSED_ARG(s);
   return "";
@@ -2607,6 +2635,7 @@ int main(void) {
   RUN_TEST(test_authorized_cancellation_removes_session);
   RUN_TEST(test_cancellation_checks_live_allocation_owner);
   RUN_TEST(test_session_info_preserves_64_bit_traffic);
+  RUN_TEST(test_session_info_copies_many_channel_peers);
   RUN_TEST(test_send_relays_payload_to_the_permitted_peer);
   RUN_TEST(test_send_uses_first_of_duplicate_peer_addresses);
   RUN_TEST(test_send_is_dropped_when_only_a_later_peer_is_permitted);

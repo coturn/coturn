@@ -553,20 +553,36 @@ void turn_session_info_add_peer(struct turn_session_info *tsi, ioa_addr *peer) {
 }
 
 struct tsi_arg {
-  struct turn_session_info *tsi;
+  addr_data *peers;
+  size_t size;
+  size_t capacity;
   ioa_addr *addr;
 };
+
+static void tsi_collect_peer(struct tsi_arg *ta, const ioa_addr *peer) {
+  if (ta->size == ta->capacity) {
+    ta->capacity = ta->capacity ? ta->capacity * 2 : 32;
+    ta->peers = (addr_data *)turn_realloc(ta->peers, ta->capacity * sizeof(*ta->peers));
+  }
+  addr_cpy(&ta->peers[ta->size].addr, peer);
+  addr_to_string(&ta->peers[ta->size].addr, ta->peers[ta->size].saddr);
+  ++ta->size;
+}
+
+static int tsi_peer_compare(const void *left, const void *right) {
+  return strcmp(((const addr_data *)left)->saddr, ((const addr_data *)right)->saddr);
+}
 
 static bool turn_session_info_foreachcb(ur_map_key_type key, ur_map_value_type value, void *arg) {
   UNUSED_ARG(value);
 
   const int port = (int)key;
   struct tsi_arg *ta = (struct tsi_arg *)arg;
-  if (port && ta && ta->tsi && ta->addr) {
+  if (port && ta && ta->addr) {
     ioa_addr a;
     addr_cpy(&a, ta->addr);
     addr_set_port(&a, port);
-    turn_session_info_add_peer(ta->tsi, &a);
+    tsi_collect_peer(ta, &a);
   }
   return false;
 }
@@ -681,6 +697,8 @@ int turn_session_info_copy_from(struct turn_session_info *tsi, ts_ur_super_sessi
 
       tsi->is_mobile = ss->is_mobile;
 
+      struct tsi_arg peers = {0};
+
       {
         size_t i;
         for (i = 0; i < TURN_PERMISSION_HASHTABLE_SIZE; ++i) {
@@ -692,9 +710,9 @@ int turn_session_info_copy_from(struct turn_session_info *tsi, ts_ur_super_sessi
             for (j = 0; j < TURN_PERMISSION_ARRAY_SIZE; ++j) {
               turn_permission_slot *slot = &(parray->main_slots[j]);
               if (slot->info.allocated) {
-                turn_session_info_add_peer(tsi, &(slot->info.addr));
-                struct tsi_arg arg = {tsi, &(slot->info.addr)};
-                lm_map_foreach_arg(&(slot->info.chns), turn_session_info_foreachcb, &arg);
+                tsi_collect_peer(&peers, &(slot->info.addr));
+                peers.addr = &(slot->info.addr);
+                lm_map_foreach_arg(&(slot->info.chns), turn_session_info_foreachcb, &peers);
               }
             }
           }
@@ -707,9 +725,9 @@ int turn_session_info_copy_from(struct turn_session_info *tsi, ts_ur_super_sessi
               for (j = 0; j < sz; ++j) {
                 turn_permission_slot *slot = slots[j];
                 if (slot && slot->info.allocated) {
-                  turn_session_info_add_peer(tsi, &(slot->info.addr));
-                  struct tsi_arg arg = {tsi, &(slot->info.addr)};
-                  lm_map_foreach_arg(&(slot->info.chns), turn_session_info_foreachcb, &arg);
+                  tsi_collect_peer(&peers, &(slot->info.addr));
+                  peers.addr = &(slot->info.addr);
+                  lm_map_foreach_arg(&(slot->info.chns), turn_session_info_foreachcb, &peers);
                 }
               }
             }
@@ -726,12 +744,31 @@ int turn_session_info_copy_from(struct turn_session_info *tsi, ts_ur_super_sessi
             if (tcl->elems[i]) {
               tcp_connection *tc = tcl->elems[i];
               if (tc) {
-                turn_session_info_add_peer(tsi, &(tc->peer_addr));
+                tsi_collect_peer(&peers, &(tc->peer_addr));
               }
             }
           }
         }
       }
+
+      if (peers.size) {
+        qsort(peers.peers, peers.size, sizeof(*peers.peers), tsi_peer_compare);
+        size_t unique = 0;
+        for (size_t i = 0; i < peers.size; ++i) {
+          if (!unique || strcmp(peers.peers[i].saddr, peers.peers[unique - 1].saddr)) {
+            peers.peers[unique++] = peers.peers[i];
+          }
+        }
+        tsi->main_peers_size = unique < TURN_MAIN_PEERS_ARRAY_SIZE ? unique : TURN_MAIN_PEERS_ARRAY_SIZE;
+        memcpy(tsi->main_peers_data, peers.peers, tsi->main_peers_size * sizeof(*peers.peers));
+        tsi->extra_peers_size = unique - tsi->main_peers_size;
+        if (tsi->extra_peers_size) {
+          tsi->extra_peers_data = (addr_data *)turn_malloc(tsi->extra_peers_size * sizeof(*peers.peers));
+          memcpy(tsi->extra_peers_data, peers.peers + tsi->main_peers_size,
+                 tsi->extra_peers_size * sizeof(*peers.peers));
+        }
+      }
+      free(peers.peers);
     }
 
     ret = 0;
