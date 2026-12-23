@@ -5374,13 +5374,20 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
 
     const int is_indication =
         stun_is_indication_str(ioa_network_buffer_data(in_buffer->nbh), ioa_network_buffer_get_size(in_buffer->nbh));
+    const bool is_request =
+        stun_is_request_str(ioa_network_buffer_data(in_buffer->nbh), ioa_network_buffer_get_size(in_buffer->nbh));
 
     /* Indications never produce a response, so skip the response buffer allocation. */
     ioa_network_buffer_handle nbh = is_indication ? NULL : ioa_network_buffer_allocate(server->e);
 
     handle_turn_command(server, ss, in_buffer, nbh, &resp_constructed, can_resume);
 
-    if ((method != STUN_METHOD_BINDING) && (method != STUN_METHOD_SEND)) {
+    /* Indications and unsupported requests do not change the allocation. */
+    const bool report_request = is_request &&
+        (method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH ||
+         method == STUN_METHOD_CREATE_PERMISSION || method == STUN_METHOD_CHANNEL_BIND ||
+         method == STUN_METHOD_CONNECT || method == STUN_METHOD_CONNECTION_BIND);
+    if (report_request) {
       report_turn_session_info(server, ss, 0);
     }
 
