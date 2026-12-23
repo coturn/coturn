@@ -801,9 +801,10 @@ static bool udp_stateless_fast_path(dtls_listener_relay_server_type *server, ioa
     /* Realm selection by ORIGIN, as in handle_turn_command for a session
      * whose origin is not pinned yet. */
     stun_attr_ref sar = stun_attr_get_first_str(data, len);
-    bool origin_found = false;
-    while (sar && !origin_found) {
+    bool origin_seen = false;
+    while (sar && !origin_seen) {
       if (stun_attr_get_type(sar) == STUN_ATTRIBUTE_ORIGIN) {
+        origin_seen = true;
         const int sarlen = stun_attr_get_len(sar);
         if (sarlen > 0) {
           char *o = (char *)turn_malloc(sarlen + 1);
@@ -814,7 +815,7 @@ static bool udp_stateless_fast_path(dtls_listener_relay_server_type *server, ioa
             TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Wrong origin format: %s\n", __FUNCTION__, o);
           }
           free(o);
-          origin_found = get_realm_options_by_origin(corigin, &realm_options);
+          get_realm_options_by_origin(corigin, &realm_options);
         }
       }
       sar = stun_attr_get_next_covered_str(data, len, sar);

@@ -1244,6 +1244,7 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
 
     uint8_t transport = 0;
     turn_time_t lifetime = 0;
+    bool lifetime_seen = false;
     int even_port = -1;
     int dont_fragment = 0;
     uint64_t in_reservation_token = 0;
@@ -1338,6 +1339,10 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
         }
         break;
       case STUN_ATTRIBUTE_LIFETIME: {
+        if (lifetime_seen) {
+          break;
+        }
+        lifetime_seen = true;
         if (stun_attr_get_len(sar) != 4) {
           *err_code = 400;
           *reason = (const uint8_t *)"Wrong Lifetime Field";
@@ -1885,6 +1890,8 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
     int to_delete = 0;
     mobile_id_t mid = 0;
     char smid[sizeof(ss->s_mobile_id)] = "\0";
+    bool ticket_seen = false;
+    bool lifetime_seen = false;
 
     stun_attr_ref sar =
         stun_attr_get_first_str(ioa_network_buffer_data(in_buffer->nbh), ioa_network_buffer_get_size(in_buffer->nbh));
@@ -1893,6 +1900,10 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
       switch (attr_type) {
         SKIP_ATTRIBUTES;
       case STUN_ATTRIBUTE_MOBILITY_TICKET: {
+        if (ticket_seen) {
+          break;
+        }
+        ticket_seen = true;
         if (!(*(server->mobility))) {
           *err_code = 405;
           *reason = (const uint8_t *)"Mobility forbidden";
@@ -1902,6 +1913,7 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
             const uint8_t *smid_val = stun_attr_get_value(sar);
             if (smid_val) {
               memcpy(smid, smid_val, (size_t)smid_len);
+              smid[smid_len] = '\0';
               mid = string_to_mobile_id(smid);
               if (is_allocation_valid(a) && (mid != ss->old_mobile_id)) {
                 *err_code = 400;
@@ -1916,6 +1928,10 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
         }
       } break;
       case STUN_ATTRIBUTE_LIFETIME: {
+        if (lifetime_seen) {
+          break;
+        }
+        lifetime_seen = true;
         if (stun_attr_get_len(sar) != 4) {
           *err_code = 400;
           *reason = (const uint8_t *)"Wrong Lifetime field format";
@@ -2647,6 +2663,9 @@ static int handle_turn_connect(turn_turnserver *server, ts_ur_super_session *ss,
       switch (attr_type) {
         SKIP_ATTRIBUTES;
       case STUN_ATTRIBUTE_XOR_PEER_ADDRESS: {
+        if (peer_found) {
+          break;
+        }
         if (!stun_attr_get_addr_str(ioa_network_buffer_data(in_buffer->nbh),
                                     ioa_network_buffer_get_size(in_buffer->nbh), sar, &peer_addr, NULL)) {
           *err_code = 400;
@@ -2722,6 +2741,7 @@ static int handle_turn_connection_bind(turn_turnserver *server, ts_ur_super_sess
 
   } else {
     tcp_connection_id id = 0;
+    bool id_seen = false;
 
     stun_attr_ref sar =
         stun_attr_get_first_str(ioa_network_buffer_data(in_buffer->nbh), ioa_network_buffer_get_size(in_buffer->nbh));
@@ -2730,6 +2750,10 @@ static int handle_turn_connection_bind(turn_turnserver *server, ts_ur_super_sess
       switch (attr_type) {
         SKIP_ATTRIBUTES;
       case STUN_ATTRIBUTE_CONNECTION_ID: {
+        if (id_seen) {
+          break;
+        }
+        id_seen = true;
         if (stun_attr_get_len(sar) != 4) {
           *err_code = 400;
           *reason = (const uint8_t *)"Wrong Connection ID field format";
@@ -4211,13 +4235,15 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
                                                     ioa_network_buffer_get_size(in_buffer->nbh));
 
         bool origin_found = false;
-        int norigins = 0;
+        bool origin_seen = false;
+        bool origin_nonempty = false;
 
-        while (sar && !origin_found) {
+        while (sar && !origin_seen) {
           if (stun_attr_get_type(sar) == STUN_ATTRIBUTE_ORIGIN) {
+            origin_seen = true;
             const int sarlen = stun_attr_get_len(sar);
             if (sarlen > 0) {
-              ++norigins;
+              origin_nonempty = true;
               char *o = (char *)turn_malloc(sarlen + 1);
               memcpy(o, stun_attr_get_value(sar), sarlen);
               o[sarlen] = 0;
@@ -4250,7 +4276,7 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
                 log_method(ss, smethod, err_code, reason);
               }
             }
-          } else if (norigins > 0) {
+          } else if (origin_nonempty) {
             err_code = 441;
             reason = (const uint8_t *)"The origin attribute is empty, does not match the initial session origin value";
             if (server->verbose) {
@@ -4268,10 +4294,11 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
         stun_attr_ref sar = stun_attr_get_first_str(ioa_network_buffer_data(in_buffer->nbh),
                                                     ioa_network_buffer_get_size(in_buffer->nbh));
 
-        bool origin_found = false;
+        bool origin_seen = false;
 
-        while (sar && !origin_found) {
+        while (sar && !origin_seen) {
           if (stun_attr_get_type(sar) == STUN_ATTRIBUTE_ORIGIN) {
+            origin_seen = true;
             const int sarlen = stun_attr_get_len(sar);
             if (sarlen > 0) {
               char *o = (char *)turn_malloc(sarlen + 1);
@@ -4286,7 +4313,7 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
               strncpy(ss->origin, corigin, STUN_MAX_ORIGIN_SIZE);
               free(corigin);
               free(o);
-              origin_found = get_realm_options_by_origin(ss->origin, &options);
+              get_realm_options_by_origin(ss->origin, &options);
             }
           }
           sar = stun_attr_get_next_covered_str(ioa_network_buffer_data(in_buffer->nbh),

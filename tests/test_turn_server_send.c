@@ -67,6 +67,7 @@ typedef struct {
 } test_buffer;
 
 static test_buffer test_nbh;
+static turn_time_t reported_lifetime;
 
 uint8_t *ioa_network_buffer_data(ioa_network_buffer_handle nbh) {
   test_buffer *b = (test_buffer *)nbh;
@@ -378,6 +379,7 @@ void setUp(void) {
   memset(&ss, 0, sizeof(ss));
   memset(&sent_capture, 0, sizeof(sent_capture));
   memset(&test_nbh, 0, sizeof(test_nbh));
+  reported_lifetime = 0;
   memset(&response_nbh, 0, sizeof(response_nbh));
   memset(last_log, 0, sizeof(last_log));
   timer_deletes = timer_sets = 0;
@@ -1287,17 +1289,186 @@ static void test_relay_failure_preserves_existing_reservations(void) {
   TEST_ASSERT_TRUE(ss.quota.charged);
 }
 
-static void test_allocate_selects_final_mapped_origin_before_invalidating(void) {
+static void test_allocate_uses_first_mapped_origin(void) {
   begin_origin_allocate();
   const char unmapped[] = "https://unknown.example";
-  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN, (const uint8_t *)unmapped,
-                                     sizeof(unmapped) - 1));
   TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN, (const uint8_t *)MAPPED_ORIGIN,
                                      sizeof(MAPPED_ORIGIN) - 1));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN, (const uint8_t *)unmapped,
+                                     sizeof(unmapped) - 1));
   finish_origin_allocate();
   replay_origin_allocate();
   TEST_ASSERT_EQUAL_STRING(MAPPED_ORIGIN, ss.origin);
   TEST_ASSERT_EQUAL_STRING(SESSION_REALM, quota_realm);
+}
+
+static void test_allocate_ignores_later_conflicting_origin(void) {
+  begin_origin_allocate();
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN,
+                                     (const uint8_t *)MAPPED_ORIGIN, sizeof(MAPPED_ORIGIN) - 1));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN,
+                                     (const uint8_t *)OTHER_MAPPED_ORIGIN, sizeof(OTHER_MAPPED_ORIGIN) - 1));
+  finish_origin_allocate();
+  replay_origin_allocate();
+  TEST_ASSERT_EQUAL_STRING(MAPPED_ORIGIN, ss.origin);
+  TEST_ASSERT_EQUAL_STRING(SESSION_REALM, quota_realm);
+}
+
+static void test_origin_consistency_checks_first_duplicate(void) {
+  begin_origin_allocate();
+  set_allocation_valid(&ss.alloc, true);
+  static bool check_origin = true;
+  server.check_origin = &check_origin;
+  ss.origin_set = true;
+  snprintf(ss.origin, sizeof(ss.origin), "%s", MAPPED_ORIGIN);
+  msg_begin(STUN_METHOD_REFRESH, false);
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN,
+                                     (const uint8_t *)OTHER_MAPPED_ORIGIN, sizeof(OTHER_MAPPED_ORIGIN) - 1));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN,
+                                     (const uint8_t *)MAPPED_ORIGIN, sizeof(MAPPED_ORIGIN) - 1));
+  TEST_ASSERT_TRUE(stun_attr_add_integrity_by_key_str(test_nbh.buf, &msg_len, (const uint8_t *)SESSION_USER,
+                                                      (const uint8_t *)SESSION_REALM, session_key, ss.nonce,
+                                                      SHATYPE_DEFAULT));
+  msg_finish();
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  int response = 0, error = 0;
+  handle_turn_command(&server, &ss, &in_buffer, &response_nbh, &response, 0);
+  TEST_ASSERT_TRUE(response);
+  TEST_ASSERT_TRUE(stun_is_error_response_str(response_nbh.buf, response_nbh.len, &error, NULL, 0));
+  TEST_ASSERT_EQUAL_INT(441, error);
+}
+
+static void test_connect_checks_first_peer_when_duplicate_is_allowed(void) {
+  ioa_addr denied, allowed, min, max;
+  make_addr(&denied, "10.1.2.3", PEER_PORT_A);
+  make_addr(&allowed, PEER_A, PEER_PORT_A);
+  make_addr(&min, "10.0.0.0", 0);
+  make_addr(&max, "10.255.255.255", 0);
+  memset(&denied_range, 0, sizeof(denied_range));
+  ioa_addr_range_set(&denied_range.enc, &min, &max);
+  engine_blacklist = &denied_list;
+  ss.is_tcp_relay = true;
+  msg_begin(STUN_METHOD_CONNECT, false);
+  msg_add_peer(&denied);
+  msg_add_peer(&allowed);
+  msg_finish();
+
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  int error = 0;
+  const uint8_t *reason = NULL;
+  uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
+  handle_turn_connect(&server, &ss, &tid, &error, &reason, unknown, &count, &in_buffer);
+  TEST_ASSERT_EQUAL_INT(403, error);
+}
+
+static uint64_t routed_connection_id;
+static int capture_connection_bind_route(turnserver_id id, uint64_t cid, stun_tid *tid, ioa_socket_handle socket,
+                                         int integrity, MESSAGE_TO_RELAY_TYPE type, ioa_net_data *data, int resume) {
+  UNUSED_ARG(id);
+  UNUSED_ARG(tid);
+  UNUSED_ARG(socket);
+  UNUSED_ARG(integrity);
+  UNUSED_ARG(data);
+  UNUSED_ARG(resume);
+  TEST_ASSERT_EQUAL(RMT_CB_SOCKET, type);
+  routed_connection_id = cid;
+  return 0;
+}
+
+static void test_connection_bind_routes_first_connection_id(void) {
+  const uint8_t first[4] = {1, 2, 3, 4}, second[4] = {5, 6, 7, 8};
+  tcp_connection_id expected;
+  memcpy(&expected, first, sizeof(expected));
+  set_allocation_valid(&ss.alloc, false);
+  client_socket_v4.st = TCP_SOCKET;
+  mobility_detached = &client_socket_v4;
+  server.send_socket_to_relay = capture_connection_bind_route;
+  routed_connection_id = 0;
+  msg_begin(STUN_METHOD_CONNECTION_BIND, false);
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_CONNECTION_ID, first, 4));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_CONNECTION_ID, second, 4));
+  msg_finish();
+
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  int constructed = 0, error = 0;
+  const uint8_t *reason = NULL;
+  uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
+  handle_turn_connection_bind(&server, &ss, &tid, &constructed, &error, &reason, unknown, &count,
+                              &in_buffer, &response_nbh, 0, 0);
+  TEST_ASSERT_EQUAL_INT(437, error);
+  TEST_ASSERT_EQUAL_UINT64(expected, routed_connection_id);
+}
+
+static void test_refresh_uses_first_lifetime(void) {
+  static bool mobility = false;
+  static vint max_lifetime = 3600;
+  server.mobility = &mobility;
+  server.max_allocate_lifetime = &max_lifetime;
+  const uint32_t first = htonl(600), second = 0;
+  msg_begin(STUN_METHOD_REFRESH, false);
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_LIFETIME,
+                                     (const uint8_t *)&first, 4));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_LIFETIME,
+                                     (const uint8_t *)&second, 4));
+  msg_finish();
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  int constructed = 0, error = 0, no_response = 0;
+  const uint8_t *reason = NULL;
+  uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
+  handle_turn_refresh(&server, &ss, &tid, &constructed, &error, &reason, unknown, &count,
+                      &in_buffer, &response_nbh, 0, &no_response, 0);
+  TEST_ASSERT_EQUAL_INT(0, error);
+  TEST_ASSERT_EQUAL_UINT32(600, reported_lifetime);
+  TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
+}
+
+static int capture_mobility_route(turnserver_id id, uint64_t cid, stun_tid *tid, ioa_socket_handle socket,
+                                  int integrity, MESSAGE_TO_RELAY_TYPE type, ioa_net_data *data, int resume) {
+  UNUSED_ARG(id);
+  UNUSED_ARG(tid);
+  UNUSED_ARG(socket);
+  UNUSED_ARG(integrity);
+  UNUSED_ARG(data);
+  UNUSED_ARG(resume);
+  TEST_ASSERT_EQUAL(RMT_MOBILE_SOCKET, type);
+  routed_connection_id = cid;
+  return 0;
+}
+
+static void test_refresh_routes_first_mobility_ticket(void) {
+  static bool mobility = true;
+  const mobile_id_t first = UINT64_C(0x0100000000000001);
+  const mobile_id_t second = UINT64_C(0x0200000000000002);
+  char first_ticket[sizeof(ss.s_mobile_id)], second_ticket[sizeof(ss.s_mobile_id)];
+  TEST_ASSERT_TRUE(mobile_id_to_string(first, first_ticket, sizeof(first_ticket)) > 0);
+  TEST_ASSERT_TRUE(mobile_id_to_string(second, second_ticket, sizeof(second_ticket)) > 0);
+  server.mobility = &mobility;
+  server.send_socket_to_relay = capture_mobility_route;
+  set_allocation_valid(&ss.alloc, false);
+  mobility_detached = &client_socket_v4;
+  routed_connection_id = 0;
+  msg_begin(STUN_METHOD_REFRESH, false);
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_MOBILITY_TICKET,
+                                     (const uint8_t *)first_ticket, strlen(first_ticket)));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_MOBILITY_TICKET,
+                                     (const uint8_t *)second_ticket, strlen(second_ticket)));
+  msg_finish();
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  int constructed = 0, error = 0, no_response = 0;
+  const uint8_t *reason = NULL;
+  uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
+  handle_turn_refresh(&server, &ss, &tid, &constructed, &error, &reason, unknown, &count,
+                      &in_buffer, &response_nbh, 0, &no_response, 0);
+  TEST_ASSERT_EQUAL_INT(0, error);
+  TEST_ASSERT_EQUAL_UINT64(first, routed_connection_id);
 }
 
 static uint8_t *lookup_changed_origin_credentials(turnserver_id id, turn_credential_type ct, int in_oauth,
@@ -1806,7 +1977,8 @@ int set_ioa_socket_buf_size(ioa_socket_handle s, int sz) {
 void turn_report_allocation_set(void *a, turn_time_t lifetime, int refresh) {
   TEST_ASSERT_EQUAL_PTR(&ss.alloc, a);
   TEST_ASSERT_TRUE(lifetime > 0);
-  TEST_ASSERT_FALSE(refresh);
+  reported_lifetime = lifetime;
+  UNUSED_ARG(refresh);
 }
 
 static unsigned lookups;
@@ -2411,7 +2583,13 @@ int main(void) {
   RUN_TEST(test_bandwidth_failure_returns_quota);
   RUN_TEST(test_relay_failure_returns_new_reservations);
   RUN_TEST(test_relay_failure_preserves_existing_reservations);
-  RUN_TEST(test_allocate_selects_final_mapped_origin_before_invalidating);
+  RUN_TEST(test_allocate_uses_first_mapped_origin);
+  RUN_TEST(test_allocate_ignores_later_conflicting_origin);
+  RUN_TEST(test_origin_consistency_checks_first_duplicate);
+  RUN_TEST(test_connect_checks_first_peer_when_duplicate_is_allowed);
+  RUN_TEST(test_connection_bind_routes_first_connection_id);
+  RUN_TEST(test_refresh_uses_first_lifetime);
+  RUN_TEST(test_refresh_routes_first_mobility_ticket);
   RUN_TEST(test_allocate_changed_origin_reloads_credentials_in_selected_realm);
   RUN_TEST(test_allocate_replay_uses_validated_oauth_realm_for_quota);
   RUN_TEST(test_origin_realm_change_discards_cached_credentials);
