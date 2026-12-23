@@ -707,6 +707,8 @@ Options with values:
 
 --proc-user		User name to run the process. After the initialization, the turnserver process
 			will make an attempt to change the current user ID to that user.
+			Without --proc-group, the group ID changes to the primary group of
+			that user.
 
 --proc-group		Group name to run the process. After the initialization, the turnserver process
 			will make an attempt to change the current group ID to that group.

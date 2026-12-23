@@ -137,6 +137,9 @@ cd examples
                                 # start when the OpenSSL providers cannot
                                 # supply MD5 (base provider only). Needs
                                 # OpenSSL 3+; SKIPs otherwise.
+bash ./run_tests_proc_user.sh   # pins that a server started by root with
+                                # --proc-user also gives up the root group.
+                                # Needs root and /proc; SKIPs otherwise.
 ./run_tests_oauth.sh            # starts an --oauth server on a SQLite DB of
                                 # the turndb test keys and drives uclient -J,
                                 # pinning that OAuth MESSAGE-INTEGRITY uses the
@@ -178,7 +181,8 @@ docker run --rm \
        ./run_tests_mobile.sh && ./run_tests_multiplex_peer.sh && \
        ./run_tests_rfc5780.sh && ./run_tests_stateless_nonce.sh && \
        ./run_tests_ipv6_relay.sh && ./run_tests_dtls_default.sh && \
-       ./run_tests_oauth.sh && ./run_tests_md5_unavailable.sh'
+       ./run_tests_oauth.sh && ./run_tests_md5_unavailable.sh && \
+       bash ./run_tests_proc_user.sh'
 ```
 
 Also validate the packaged Docker image. Run the same stale-output cleanup at
