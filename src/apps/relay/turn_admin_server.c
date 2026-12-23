@@ -3479,12 +3479,6 @@ static void admin_logon_account_record_failure(const char *uname) {
   TURN_MUTEX_UNLOCK(&admin_logon_throttle_mutex);
 }
 
-static void admin_logon_account_record_success(const char *uname) {
-  TURN_MUTEX_LOCK(&admin_logon_throttle_mutex);
-  memset(&admin_logon_accounts[admin_logon_account_bucket(uname)], 0, sizeof(struct admin_logon_account_entry));
-  TURN_MUTEX_UNLOCK(&admin_logon_throttle_mutex);
-}
-
 struct admin_logon_throttle_entry {
   ioa_addr addr;
   bool used;
@@ -3598,7 +3592,6 @@ static void handle_logon_request(ioa_socket_handle s, struct http_request *hr) {
       }
       if (as->as_ok) {
         admin_logon_record_success(src);
-        admin_logon_account_record_success(uname);
       } else {
         admin_logon_record_failure(src);
         admin_logon_account_record_failure(uname);

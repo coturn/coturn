@@ -942,8 +942,9 @@ static int mysql_get_admin_user(const uint8_t *usname, uint8_t *realm, password_
     return -1;
   }
   struct mysql_admin_get_ctx ctx = {realm, pwd, 0};
-  const char *const params[] = {(const char *)usname};
-  if (my_query_rows(myc, "select realm,password from admin_user where name=?", 1, params, 2, cb_admin_get, &ctx) != 0) {
+  const char *const params[] = {(const char *)usname, (const char *)usname};
+  if (my_query_rows(myc, "select realm,password from admin_user where name=? and binary name=binary ?", 2, params, 2,
+                    cb_admin_get, &ctx) != 0) {
     return -1;
   }
   return ctx.ok ? 0 : -1;

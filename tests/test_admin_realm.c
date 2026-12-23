@@ -192,8 +192,11 @@ static void test_account_throttle_survives_source_rotation(void) {
   }
   TEST_ASSERT_TRUE(admin_logon_account_is_locked(uname));
   TEST_ASSERT_FALSE(admin_logon_account_is_locked("another-admin"));
-  admin_logon_account_record_success(uname);
-  TEST_ASSERT_FALSE(admin_logon_account_is_locked(uname));
+  ioa_addr successful_source;
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"127.0.0.9", 0, &successful_source));
+  admin_logon_record_success(&successful_source);
+  /* A successful login from another source must not erase this budget. */
+  TEST_ASSERT_TRUE(admin_logon_account_is_locked(uname));
 }
 
 int main(void) {
