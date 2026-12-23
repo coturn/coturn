@@ -11,8 +11,8 @@
 # Needs root and /proc; SKIPs otherwise. Ports are offset from the defaults so
 # a concurrent run_tests.sh cannot be mistaken for this suite's server.
 
-SERVER_LOG="/tmp/run_tests_proc_user.$$.turnserver.log"
 SERVER_PORT=3503
+SERVER_LOG=""
 turnserver_pid=""
 
 cleanup() {
@@ -20,7 +20,7 @@ cleanup() {
         kill "$turnserver_pid" 2>/dev/null
         wait "$turnserver_pid" 2>/dev/null
     fi
-    rm -f "$SERVER_LOG"
+    [ -n "$SERVER_LOG" ] && rm -f "$SERVER_LOG"
 }
 trap cleanup EXIT
 
@@ -28,6 +28,9 @@ if [ "$(id -u)" != "0" ] || [ ! -r /proc/self/status ]; then
     echo "SKIP: needs root and /proc"
     exit 0
 fi
+
+# This runs as root, so the name must not be predictable.
+SERVER_LOG="$(mktemp "${TMPDIR:-/tmp}/run_tests_proc_user.XXXXXX")" || exit 1
 
 # Detect cmake build and adjust path.
 BINDIR="../bin"
