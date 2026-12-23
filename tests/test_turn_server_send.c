@@ -1304,8 +1304,8 @@ static void test_allocate_uses_first_mapped_origin(void) {
 
 static void test_allocate_ignores_later_conflicting_origin(void) {
   begin_origin_allocate();
-  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN,
-                                     (const uint8_t *)MAPPED_ORIGIN, sizeof(MAPPED_ORIGIN) - 1));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN, (const uint8_t *)MAPPED_ORIGIN,
+                                     sizeof(MAPPED_ORIGIN) - 1));
   TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN,
                                      (const uint8_t *)OTHER_MAPPED_ORIGIN, sizeof(OTHER_MAPPED_ORIGIN) - 1));
   finish_origin_allocate();
@@ -1324,8 +1324,8 @@ static void test_origin_consistency_checks_first_duplicate(void) {
   msg_begin(STUN_METHOD_REFRESH, false);
   TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN,
                                      (const uint8_t *)OTHER_MAPPED_ORIGIN, sizeof(OTHER_MAPPED_ORIGIN) - 1));
-  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN,
-                                     (const uint8_t *)MAPPED_ORIGIN, sizeof(MAPPED_ORIGIN) - 1));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN, (const uint8_t *)MAPPED_ORIGIN,
+                                     sizeof(MAPPED_ORIGIN) - 1));
   TEST_ASSERT_TRUE(stun_attr_add_integrity_by_key_str(test_nbh.buf, &msg_len, (const uint8_t *)SESSION_USER,
                                                       (const uint8_t *)SESSION_REALM, session_key, ss.nonce,
                                                       SHATYPE_DEFAULT));
@@ -1397,8 +1397,8 @@ static void test_connection_bind_routes_first_connection_id(void) {
   int constructed = 0, error = 0;
   const uint8_t *reason = NULL;
   uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
-  handle_turn_connection_bind(&server, &ss, &tid, &constructed, &error, &reason, unknown, &count,
-                              &in_buffer, &response_nbh, 0, 0);
+  handle_turn_connection_bind(&server, &ss, &tid, &constructed, &error, &reason, unknown, &count, &in_buffer,
+                              &response_nbh, 0, 0);
   TEST_ASSERT_EQUAL_INT(437, error);
   TEST_ASSERT_EQUAL_UINT64(expected, routed_connection_id);
 }
@@ -1410,10 +1410,8 @@ static void test_refresh_uses_first_lifetime(void) {
   server.max_allocate_lifetime = &max_lifetime;
   const uint32_t first = htonl(600), second = 0;
   msg_begin(STUN_METHOD_REFRESH, false);
-  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_LIFETIME,
-                                     (const uint8_t *)&first, 4));
-  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_LIFETIME,
-                                     (const uint8_t *)&second, 4));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_LIFETIME, (const uint8_t *)&first, 4));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_LIFETIME, (const uint8_t *)&second, 4));
   msg_finish();
   ioa_net_data in_buffer = {.nbh = &test_nbh};
   stun_tid tid;
@@ -1421,8 +1419,8 @@ static void test_refresh_uses_first_lifetime(void) {
   int constructed = 0, error = 0, no_response = 0;
   const uint8_t *reason = NULL;
   uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
-  handle_turn_refresh(&server, &ss, &tid, &constructed, &error, &reason, unknown, &count,
-                      &in_buffer, &response_nbh, 0, &no_response, 0);
+  handle_turn_refresh(&server, &ss, &tid, &constructed, &error, &reason, unknown, &count, &in_buffer, &response_nbh, 0,
+                      &no_response, 0);
   TEST_ASSERT_EQUAL_INT(0, error);
   TEST_ASSERT_EQUAL_UINT32(600, reported_lifetime);
   TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
@@ -1465,8 +1463,8 @@ static void test_refresh_routes_first_mobility_ticket(void) {
   int constructed = 0, error = 0, no_response = 0;
   const uint8_t *reason = NULL;
   uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
-  handle_turn_refresh(&server, &ss, &tid, &constructed, &error, &reason, unknown, &count,
-                      &in_buffer, &response_nbh, 0, &no_response, 0);
+  handle_turn_refresh(&server, &ss, &tid, &constructed, &error, &reason, unknown, &count, &in_buffer, &response_nbh, 0,
+                      &no_response, 0);
   TEST_ASSERT_EQUAL_INT(0, error);
   TEST_ASSERT_EQUAL_UINT64(first, routed_connection_id);
 }
