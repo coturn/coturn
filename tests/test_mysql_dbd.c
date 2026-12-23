@@ -129,7 +129,6 @@ static void test_admin_user_set_del(void) {
   db->del_admin_user((const uint8_t *)"wadmin");
   assert_prepared("delete from admin_user where name=?", 1);
   TEST_ASSERT_EQUAL_STRING("wadmin", mystub_param(0));
-  TEST_ASSERT_EQUAL_STRING("wadmin", mystub_param(1));
 }
 
 /////////////////////////// read paths (with a fed row) ///////////////////////////
