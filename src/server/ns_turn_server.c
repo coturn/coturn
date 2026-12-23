@@ -5383,10 +5383,10 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
     handle_turn_command(server, ss, in_buffer, nbh, &resp_constructed, can_resume);
 
     /* Indications and unsupported requests do not change the allocation. */
-    const bool report_request = is_request &&
-        (method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH ||
-         method == STUN_METHOD_CREATE_PERMISSION || method == STUN_METHOD_CHANNEL_BIND ||
-         method == STUN_METHOD_CONNECT || method == STUN_METHOD_CONNECTION_BIND);
+    const bool report_request =
+        is_request &&
+        (method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH || method == STUN_METHOD_CREATE_PERMISSION ||
+         method == STUN_METHOD_CHANNEL_BIND || method == STUN_METHOD_CONNECT || method == STUN_METHOD_CONNECTION_BIND);
     if (report_request) {
       report_turn_session_info(server, ss, 0);
     }
