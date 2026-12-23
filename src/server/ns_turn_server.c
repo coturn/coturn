@@ -2473,6 +2473,9 @@ static void tcp_peer_connection_completed_callback(int success, void *arg) {
     }
 
     write_client_connection(server, ss, nbh, TTL_IGNORE, TOS_IGNORE);
+    if (success) {
+      report_turn_session_info(server, ss, 0);
+    }
 
     if (!success) {
       delete_tcp_connection(tc);
@@ -5272,6 +5275,17 @@ static int refresh_relay_connection(turn_turnserver *server, ts_ur_super_session
   }
 }
 
+static bool should_report_turn_request(uint16_t method, bool is_request, int resp_constructed,
+                                       ioa_network_buffer_handle response) {
+  if (!is_request || !resp_constructed || !response ||
+      !stun_is_success_response_str(ioa_network_buffer_data(response), ioa_network_buffer_get_size(response))) {
+    return false;
+  }
+  return method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH ||
+         method == STUN_METHOD_CREATE_PERMISSION || method == STUN_METHOD_CHANNEL_BIND ||
+         method == STUN_METHOD_CONNECT || method == STUN_METHOD_CONNECTION_BIND;
+}
+
 static int read_client_connection(turn_turnserver *server, ts_ur_super_session *ss, ioa_net_data *in_buffer,
                                   int can_resume, int count_usage) {
 
@@ -5382,12 +5396,7 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
 
     handle_turn_command(server, ss, in_buffer, nbh, &resp_constructed, can_resume);
 
-    /* Indications and unsupported requests do not change the allocation. */
-    const bool report_request =
-        is_request &&
-        (method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH || method == STUN_METHOD_CREATE_PERMISSION ||
-         method == STUN_METHOD_CHANNEL_BIND || method == STUN_METHOD_CONNECT || method == STUN_METHOD_CONNECTION_BIND);
-    if (report_request) {
+    if (should_report_turn_request(method, is_request, resp_constructed, nbh)) {
       report_turn_session_info(server, ss, 0);
     }
 
