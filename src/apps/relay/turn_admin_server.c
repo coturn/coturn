@@ -3645,7 +3645,7 @@ static void handle_https(ioa_socket_handle s, ioa_network_buffer_handle nbh) {
     } else {
       char logged_path[256] = {0};
       TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: HTTPS request, path %s\n", __FUNCTION__,
-                    turn_http_request_line(hr->path, logged_path, sizeof(logged_path)));
+                    turn_http_request_line(hr->path ? hr->path : "", logged_path, sizeof(logged_path)));
 
       const AS_FORM form = get_form(hr->path);
 
