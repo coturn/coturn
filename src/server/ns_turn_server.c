@@ -5275,7 +5275,7 @@ static int refresh_relay_connection(turn_turnserver *server, ts_ur_super_session
   }
 }
 
-static bool should_report_turn_request(uint16_t method, bool is_request, int resp_constructed,
+static bool turn_should_report_request(uint16_t method, bool is_request, int resp_constructed,
                                        ioa_network_buffer_handle response) {
   if (!is_request || !resp_constructed || !response ||
       !stun_is_success_response_str(ioa_network_buffer_data(response), ioa_network_buffer_get_size(response))) {
@@ -5395,7 +5395,7 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
 
     handle_turn_command(server, ss, in_buffer, nbh, &resp_constructed, can_resume);
 
-    if (should_report_turn_request(method, is_request, resp_constructed, nbh)) {
+    if (turn_should_report_request(method, is_request, resp_constructed, nbh)) {
       report_turn_session_info(server, ss, 0);
     }
 

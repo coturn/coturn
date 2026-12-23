@@ -2568,15 +2568,15 @@ static void test_session_report_requires_successful_state_change_request(void) {
   size_t len = 0;
   stun_init_success_response_str(STUN_METHOD_REFRESH, response_nbh.buf, &len, &tid);
   response_nbh.len = len;
-  TEST_ASSERT_TRUE(should_report_turn_request(STUN_METHOD_REFRESH, true, 1, &response_nbh));
-  TEST_ASSERT_FALSE(should_report_turn_request(STUN_METHOD_REFRESH, true, 0, &response_nbh));
-  TEST_ASSERT_FALSE(should_report_turn_request(STUN_METHOD_REFRESH, false, 1, &response_nbh));
-  TEST_ASSERT_FALSE(should_report_turn_request(STUN_METHOD_BINDING, true, 1, &response_nbh));
+  TEST_ASSERT_TRUE(turn_should_report_request(STUN_METHOD_REFRESH, true, 1, &response_nbh));
+  TEST_ASSERT_FALSE(turn_should_report_request(STUN_METHOD_REFRESH, true, 0, &response_nbh));
+  TEST_ASSERT_FALSE(turn_should_report_request(STUN_METHOD_REFRESH, false, 1, &response_nbh));
+  TEST_ASSERT_FALSE(turn_should_report_request(STUN_METHOD_BINDING, true, 1, &response_nbh));
 
   len = 0;
   stun_init_error_response_str(STUN_METHOD_REFRESH, response_nbh.buf, &len, 437, NULL, &tid, false);
   response_nbh.len = len;
-  TEST_ASSERT_FALSE(should_report_turn_request(STUN_METHOD_REFRESH, true, 1, &response_nbh));
+  TEST_ASSERT_FALSE(turn_should_report_request(STUN_METHOD_REFRESH, true, 1, &response_nbh));
 }
 
 const char *get_ioa_socket_tls_method(ioa_socket_handle s) {
