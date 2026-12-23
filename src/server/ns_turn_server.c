@@ -1245,6 +1245,7 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
     uint8_t transport = 0;
     turn_time_t lifetime = 0;
     bool lifetime_seen = false;
+    bool mobility_ticket_seen = false;
     int even_port = -1;
     int dont_fragment = 0;
     uint64_t in_reservation_token = 0;
@@ -1287,6 +1288,10 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
         bps = stun_attr_get_bandwidth(sar);
         break;
       case STUN_ATTRIBUTE_MOBILITY_TICKET:
+        if (mobility_ticket_seen) {
+          break;
+        }
+        mobility_ticket_seen = true;
         if (!(*(server->mobility))) {
           *err_code = 405;
           *reason = (const uint8_t *)"Mobility Forbidden";

@@ -1314,6 +1314,33 @@ static void test_allocate_ignores_later_conflicting_origin(void) {
   TEST_ASSERT_EQUAL_STRING(SESSION_REALM, quota_realm);
 }
 
+static void test_allocate_does_not_skip_unmapped_first_origin(void) {
+  begin_origin_allocate();
+  const char unmapped[] = "https://unknown.example";
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN, (const uint8_t *)unmapped,
+                                     sizeof(unmapped) - 1));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_ORIGIN, (const uint8_t *)MAPPED_ORIGIN,
+                                     sizeof(MAPPED_ORIGIN) - 1));
+  msg_finish();
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  int response = 0;
+  handle_turn_command(&server, &ss, &in_buffer, &response_nbh, &response, 0);
+  TEST_ASSERT_TRUE(response);
+  TEST_ASSERT_EQUAL_STRING("https://unknown.example:443", ss.origin);
+  TEST_ASSERT_EQUAL_STRING("default", ss.realm_options.name);
+}
+
+static void test_allocate_ignores_later_nonempty_mobility_ticket(void) {
+  begin_origin_allocate();
+  static bool mobility = true;
+  server.mobility = &mobility;
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_MOBILITY_TICKET, NULL, 0));
+  const uint8_t later[] = {1};
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_MOBILITY_TICKET, later, sizeof(later)));
+  expect_allocate_error(486);
+  TEST_ASSERT_TRUE(ss.is_mobile);
+}
+
 static void test_origin_consistency_checks_first_duplicate(void) {
   begin_origin_allocate();
   set_allocation_valid(&ss.alloc, true);
@@ -2583,6 +2610,8 @@ int main(void) {
   RUN_TEST(test_relay_failure_preserves_existing_reservations);
   RUN_TEST(test_allocate_uses_first_mapped_origin);
   RUN_TEST(test_allocate_ignores_later_conflicting_origin);
+  RUN_TEST(test_allocate_does_not_skip_unmapped_first_origin);
+  RUN_TEST(test_allocate_ignores_later_nonempty_mobility_ticket);
   RUN_TEST(test_origin_consistency_checks_first_duplicate);
   RUN_TEST(test_connect_checks_first_peer_when_duplicate_is_allowed);
   RUN_TEST(test_connection_bind_routes_first_connection_id);
