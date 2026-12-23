@@ -501,6 +501,20 @@ static struct relay_server *get_relay_server(turnserver_id id) {
 }
 
 static turn_atomic_u32 auth_message_counter = 0;
+static turn_atomic_u32 pending_auth_lookups = 0;
+#define MAX_PENDING_AUTH_LOOKUPS 4096u
+
+static bool reserve_auth_lookup(void) {
+  for (;;) {
+    const uint32_t count = turn_atomic_load_u32(&pending_auth_lookups);
+    if (count >= MAX_PENDING_AUTH_LOOKUPS) {
+      return false;
+    }
+    if (turn_atomic_cas_u32(&pending_auth_lookups, count, count + 1)) {
+      return true;
+    }
+  }
+}
 
 static void send_auth_message_to_relay(struct auth_message *am) {
   struct evbuffer *output = NULL;
@@ -543,11 +557,18 @@ void send_auth_message_to_auth_server(struct auth_message *am) {
     return;
   }
 
+  if (!reserve_auth_lookup()) {
+    ioa_network_buffer_delete(NULL, am->in_buffer.nbh);
+    free(am);
+    return;
+  }
+
   const authserver_id sn =
       (authserver_id)(turn_atomic_fetch_add_u32(&auth_message_counter, 1) % (authserver_number - 1)) + 1;
 
   struct evbuffer *output = bufferevent_get_output(authserver[sn].out_buf);
   if (evbuffer_add(output, &am, sizeof(am)) < 0) {
+    turn_atomic_fetch_add_u32(&pending_auth_lookups, UINT32_MAX);
     fprintf(stderr, "%s: Weird buffer error\n", __FUNCTION__);
     ioa_network_buffer_delete(NULL, am->in_buffer.nbh);
     free(am);
@@ -574,6 +595,7 @@ static void auth_server_receive_message(struct bufferevent *bev, void *ptr) {
       am->success = 1;
     }
 
+    turn_atomic_fetch_add_u32(&pending_auth_lookups, UINT32_MAX);
     send_auth_message_to_relay(am);
   }
 }

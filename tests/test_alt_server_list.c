@@ -72,12 +72,38 @@ int shutdown_client_connection(turn_turnserver *server, ts_ur_super_session *ss,
 
 void setUp(void) {
   memset(&list, 0, sizeof(list));
+  turn_atomic_store_u32(&pending_auth_lookups, 0);
   shutdown_calls = 0;
   queued_socket_closes = queued_buffer_deletes = 0;
   close_peer_on_shutdown = false;
   shutdown_peer_a = shutdown_peer_b = NULL;
   TEST_ASSERT_EQUAL_INT(0, TURN_MUTEX_INIT(&list.m));
   TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
+}
+
+static void test_auth_lookup_limit_releases_capacity(void) {
+  for (uint32_t i = 0; i < MAX_PENDING_AUTH_LOOKUPS; ++i) {
+    TEST_ASSERT_TRUE(reserve_auth_lookup());
+  }
+  TEST_ASSERT_FALSE(reserve_auth_lookup());
+  TEST_ASSERT_EQUAL_UINT32(MAX_PENDING_AUTH_LOOKUPS, turn_atomic_load_u32(&pending_auth_lookups));
+
+  turn_atomic_fetch_add_u32(&pending_auth_lookups, UINT32_MAX);
+  TEST_ASSERT_TRUE(reserve_auth_lookup());
+  TEST_ASSERT_EQUAL_UINT32(MAX_PENDING_AUTH_LOOKUPS, turn_atomic_load_u32(&pending_auth_lookups));
+  turn_atomic_store_u32(&pending_auth_lookups, 0);
+}
+
+static void test_auth_lookup_overload_discards_request_buffer(void) {
+  turn_atomic_store_u32(&pending_auth_lookups, MAX_PENDING_AUTH_LOOKUPS);
+  struct auth_message *message = turn_calloc(1, sizeof(*message));
+  message->in_buffer.nbh = turn_malloc(1);
+
+  send_auth_message_to_auth_server(message);
+
+  TEST_ASSERT_EQUAL_UINT(1, queued_buffer_deletes);
+  TEST_ASSERT_EQUAL_UINT32(MAX_PENDING_AUTH_LOOKUPS, turn_atomic_load_u32(&pending_auth_lookups));
+  turn_atomic_store_u32(&pending_auth_lookups, 0);
 }
 
 static void test_shutdown_drains_pending_sessions_and_recovers_source_capacity(void) {
@@ -296,6 +322,8 @@ static void test_del_bad_address_releases_mutex(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_auth_lookup_limit_releases_capacity);
+  RUN_TEST(test_auth_lookup_overload_discards_request_buffer);
   RUN_TEST(test_shutdown_drains_pending_sessions_and_recovers_source_capacity);
   RUN_TEST(test_shutdown_skips_sessions_closed_by_mobility_cleanup);
   RUN_TEST(test_shutdown_discards_queued_relay_sockets_and_auth_buffers);
