@@ -1253,6 +1253,7 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
     int af6 = 0;
     uint8_t username[STUN_MAX_USERNAME_SIZE + 1] = "\0";
     size_t ulen = 0;
+    bool username_seen = false;
     band_limit_t bps = 0;
     band_limit_t max_bps = 0;
 
@@ -1262,7 +1263,8 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
 
       const int attr_type = stun_attr_get_type(sar);
 
-      if (attr_type == STUN_ATTRIBUTE_USERNAME) {
+      if (attr_type == STUN_ATTRIBUTE_USERNAME && !username_seen) {
+        username_seen = true;
         const uint8_t *value = stun_attr_get_value(sar);
         if (value) {
           ulen = stun_attr_get_len(sar);
