@@ -1119,6 +1119,14 @@ int get_realm_options_by_origin(char *origin, realm_options_t *options) {
 }
 
 static char quota_realm[STUN_MAX_REALM_SIZE + 1];
+static char quota_username[STUN_MAX_USERNAME_SIZE + 1];
+
+static int record_quota_username(uint8_t *username, bool oauth, uint8_t *realm) {
+  UNUSED_ARG(oauth);
+  UNUSED_ARG(realm);
+  snprintf(quota_username, sizeof(quota_username), "%s", username);
+  return -1; /* Inspect the identity at the quota check. */
+}
 
 static int record_quota_realm(uint8_t *username, bool oauth, uint8_t *realm) {
   UNUSED_ARG(username);
@@ -1203,6 +1211,27 @@ static void begin_quota_allocate(void) {
   server.allocate_bps_func = record_bandwidth;
   charges = releases = bandwidth = bandwidth_requests = 0;
   deny_bandwidth = false;
+}
+
+static void test_allocate_charges_first_of_duplicate_usernames(void) {
+  begin_origin_allocate();
+  server.chquotacb = record_quota_username;
+  quota_username[0] = 0;
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_USERNAME,
+                                     (const uint8_t *)SESSION_USER, strlen(SESSION_USER)));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_USERNAME,
+                                     (const uint8_t *)"other-user", strlen("other-user")));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_NONCE,
+                                     ss.nonce, strlen((const char *)ss.nonce)));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_REALM,
+                                     (const uint8_t *)SESSION_REALM, strlen(SESSION_REALM)));
+  password_t password = {0};
+  TEST_ASSERT_TRUE(turn_attr_add_integrity_key_len_str(TURN_CREDENTIALS_LONG_TERM, test_nbh.buf, &msg_len,
+                                                       ss.hmackey, turn_session_hmackey_size(&server, &ss),
+                                                       password, SHATYPE_DEFAULT));
+  msg_finish();
+  replay_origin_allocate();
+  TEST_ASSERT_EQUAL_STRING(SESSION_USER, quota_username);
 }
 
 static void expect_allocate_error(int expected) {
@@ -2406,6 +2435,7 @@ int main(void) {
   RUN_TEST(test_channel_bind_uses_first_of_duplicate_peer_addresses);
   RUN_TEST(test_channel_bind_permits_only_the_first_peer);
   RUN_TEST(test_quota_acquire_denial_leaves_session_uncharged);
+  RUN_TEST(test_allocate_charges_first_of_duplicate_usernames);
   RUN_TEST(test_quota_tracks_original_identity);
   RUN_TEST(test_draining_skips_quota);
   RUN_TEST(test_bandwidth_failure_returns_quota);
