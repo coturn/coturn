@@ -2570,6 +2570,7 @@ static void test_session_report_keeps_state_changing_request_methods(void) {
   TEST_ASSERT_FALSE(turn_should_report_request(STUN_METHOD_REFRESH, false));
   TEST_ASSERT_FALSE(turn_should_report_request(STUN_METHOD_BINDING, true));
   TEST_ASSERT_FALSE(turn_should_report_request(STUN_METHOD_SEND, false));
+  TEST_ASSERT_FALSE(turn_should_report_request(0x0FFF, true));
 }
 
 const char *get_ioa_socket_tls_method(ioa_socket_handle s) {
