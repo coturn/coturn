@@ -2473,9 +2473,6 @@ static void tcp_peer_connection_completed_callback(int success, void *arg) {
     }
 
     write_client_connection(server, ss, nbh, TTL_IGNORE, TOS_IGNORE);
-    if (success) {
-      report_turn_session_info(server, ss, 0);
-    }
 
     if (!success) {
       delete_tcp_connection(tc);
@@ -5275,10 +5272,8 @@ static int refresh_relay_connection(turn_turnserver *server, ts_ur_super_session
   }
 }
 
-static bool turn_should_report_request(uint16_t method, bool is_request, int resp_constructed,
-                                       ioa_network_buffer_handle response) {
-  if (!is_request || !resp_constructed || !response ||
-      !stun_is_success_response_str(ioa_network_buffer_data(response), ioa_network_buffer_get_size(response))) {
+static bool turn_should_report_request(uint16_t method, bool is_request) {
+  if (!is_request) {
     return false;
   }
   return method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH || method == STUN_METHOD_CREATE_PERMISSION ||
@@ -5395,7 +5390,7 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
 
     handle_turn_command(server, ss, in_buffer, nbh, &resp_constructed, can_resume);
 
-    if (turn_should_report_request(method, is_request, resp_constructed, nbh)) {
+    if (turn_should_report_request(method, is_request)) {
       report_turn_session_info(server, ss, 0);
     }
 
