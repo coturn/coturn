@@ -2563,6 +2563,16 @@ static void test_session_info_copies_many_channel_peers(void) {
   lm_map_clean(&slot->info.chns);
 }
 
+static void test_session_report_keeps_state_changing_request_methods(void) {
+  TEST_ASSERT_TRUE(turn_should_report_request(STUN_METHOD_REFRESH, true));
+  TEST_ASSERT_TRUE(turn_should_report_request(STUN_METHOD_CREATE_PERMISSION, true));
+  TEST_ASSERT_TRUE(turn_should_report_request(STUN_METHOD_CHANNEL_BIND, true));
+  TEST_ASSERT_FALSE(turn_should_report_request(STUN_METHOD_REFRESH, false));
+  TEST_ASSERT_FALSE(turn_should_report_request(STUN_METHOD_BINDING, true));
+  TEST_ASSERT_FALSE(turn_should_report_request(STUN_METHOD_SEND, false));
+  TEST_ASSERT_FALSE(turn_should_report_request(0x0FFF, true));
+}
+
 const char *get_ioa_socket_tls_method(ioa_socket_handle s) {
   UNUSED_ARG(s);
   return "";
@@ -2636,6 +2646,7 @@ int main(void) {
   RUN_TEST(test_cancellation_checks_live_allocation_owner);
   RUN_TEST(test_session_info_preserves_64_bit_traffic);
   RUN_TEST(test_session_info_copies_many_channel_peers);
+  RUN_TEST(test_session_report_keeps_state_changing_request_methods);
   RUN_TEST(test_send_relays_payload_to_the_permitted_peer);
   RUN_TEST(test_send_uses_first_of_duplicate_peer_addresses);
   RUN_TEST(test_send_is_dropped_when_only_a_later_peer_is_permitted);
