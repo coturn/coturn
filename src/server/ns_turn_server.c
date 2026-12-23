@@ -5281,9 +5281,8 @@ static bool should_report_turn_request(uint16_t method, bool is_request, int res
       !stun_is_success_response_str(ioa_network_buffer_data(response), ioa_network_buffer_get_size(response))) {
     return false;
   }
-  return method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH ||
-         method == STUN_METHOD_CREATE_PERMISSION || method == STUN_METHOD_CHANNEL_BIND ||
-         method == STUN_METHOD_CONNECT || method == STUN_METHOD_CONNECTION_BIND;
+  return method == STUN_METHOD_ALLOCATE || method == STUN_METHOD_REFRESH || method == STUN_METHOD_CREATE_PERMISSION ||
+         method == STUN_METHOD_CHANNEL_BIND || method == STUN_METHOD_CONNECT || method == STUN_METHOD_CONNECTION_BIND;
 }
 
 static int read_client_connection(turn_turnserver *server, ts_ur_super_session *ss, ioa_net_data *in_buffer,
