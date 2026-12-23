@@ -1219,18 +1219,18 @@ static void test_allocate_charges_first_of_duplicate_usernames(void) {
   begin_origin_allocate();
   server.chquotacb = record_quota_username;
   quota_username[0] = 0;
-  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_USERNAME,
-                                     (const uint8_t *)SESSION_USER, strlen(SESSION_USER)));
-  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_USERNAME,
-                                     (const uint8_t *)"other-user", strlen("other-user")));
-  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_NONCE,
-                                     ss.nonce, strlen((const char *)ss.nonce)));
-  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_REALM,
-                                     (const uint8_t *)SESSION_REALM, strlen(SESSION_REALM)));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_USERNAME, (const uint8_t *)SESSION_USER,
+                                     strlen(SESSION_USER)));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_USERNAME, (const uint8_t *)"other-user",
+                                     strlen("other-user")));
+  TEST_ASSERT_TRUE(
+      stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_NONCE, ss.nonce, strlen((const char *)ss.nonce)));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_REALM, (const uint8_t *)SESSION_REALM,
+                                     strlen(SESSION_REALM)));
   password_t password = {0};
-  TEST_ASSERT_TRUE(turn_attr_add_integrity_key_len_str(TURN_CREDENTIALS_LONG_TERM, test_nbh.buf, &msg_len,
-                                                       ss.hmackey, turn_session_hmackey_size(&server, &ss),
-                                                       password, SHATYPE_DEFAULT));
+  TEST_ASSERT_TRUE(turn_attr_add_integrity_key_len_str(TURN_CREDENTIALS_LONG_TERM, test_nbh.buf, &msg_len, ss.hmackey,
+                                                       turn_session_hmackey_size(&server, &ss), password,
+                                                       SHATYPE_DEFAULT));
   msg_finish();
   replay_origin_allocate();
   TEST_ASSERT_EQUAL_STRING(SESSION_USER, quota_username);
