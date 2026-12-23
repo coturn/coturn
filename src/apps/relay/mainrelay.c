@@ -290,6 +290,7 @@ static void openssl_setup(void);
 #else
 static gid_t procgroupid = 0;
 static uid_t procuserid = 0;
+static gid_t procusergroupid = 0; /* primary group of --proc-user */
 static gid_t procgroupid_set = 0;
 static uid_t procuserid_set = 0;
 static char procusername[1025] = "\0";
@@ -1463,6 +1464,8 @@ static char Usage[] =
     " --proc-user <user-name>			User name to run the turnserver process.\n"
     "						After the initialization, the turnserver process\n"
     "						will make an attempt to change the current user ID to that user.\n"
+    "						Without --proc-group, the group ID changes to the primary group\n"
+    "						of that user.\n"
     "                        Default: current user\n"
     " --proc-group <group-name>			Group name to run the turnserver process.\n"
     "						After the initialization, the turnserver process\n"
@@ -2409,6 +2412,7 @@ static void set_option(int c, char *value) {
       exit(-1);
     } else {
       procuserid = pwd->pw_uid;
+      procusergroupid = pwd->pw_gid;
       procuserid_set = 1;
       STRCPY(procusername, value);
     }
@@ -3502,8 +3506,25 @@ static void drop_privileges(void) {
 #if defined(WINDOWS)
   // TODO: implement it!!!
 #else
+  const bool change_user = procuserid_set && (procuserid != getuid() || procuserid != geteuid());
+
+  /* Without --proc-group, switch to the primary group of --proc-user. Changing the user alone would leave a server
+   * that was started by root running with the root group. */
+  if (change_user && !procgroupid_set) {
+    procgroupid = procusergroupid;
+    procgroupid_set = 1;
+    const struct group *gr = getgrgid(procgroupid);
+    STRCPY(procgroupname, gr ? gr->gr_name : "?");
+  }
+
+  /* The groups have to go first: they cannot be changed any more once the user is unprivileged. */
+  if (change_user && setgroups(0, NULL) != 0) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "setgroups: Unable to drop supplementary groups: %s\n", strerror(errno));
+    exit(-1);
+  }
+
   if (procgroupid_set) {
-    if (getgid() != procgroupid) {
+    if (getgid() != procgroupid || getegid() != procgroupid) {
       if (setgid(procgroupid) != 0) {
         TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "setgid: Unable to change group privileges: %s\n", strerror(errno));
         exit(-1);
@@ -3516,12 +3537,7 @@ static void drop_privileges(void) {
   }
 
   if (procuserid_set) {
-    if (procuserid != getuid()) {
-      if (setgroups(0, NULL) != 0) {
-        perror("setgroups: Unable drop supplementary groups");
-        exit(-1);
-      }
-
+    if (change_user) {
       if (setuid(procuserid) != 0) {
         TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "setuid: Unable to change user privileges: %s\n", strerror(errno));
         exit(-1);
