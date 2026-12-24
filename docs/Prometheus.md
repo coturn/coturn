@@ -127,7 +127,7 @@ unauthorized-ratelimit-rps=10
 prometheus
 ```
 
-The rate limit is disabled by default. It applies only to UDP `401 Unauthorized`
+The rate limit is disabled by default. It applies to unauthenticated UDP error
 responses, which can otherwise be used in spoofed-source reflection attacks.
 
 When Prometheus is enabled, the exporter provides the following counters for

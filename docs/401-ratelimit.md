@@ -47,8 +47,9 @@ When enabled, for every request that *would* produce a `401`:
 5. The first suppression in each window emits exactly one log line; further
    drops in the same window are silent (no log-write amplification).
 
-Counting is **consume-on-401**: only requests that actually result in a `401`
-spend a token. Successful or otherwise-errored requests don't touch the table.
+Counting is **consume-on-unauthenticated-error**: each unsigned UDP error
+response before allocation spends a token. Successful and authenticated
+responses do not touch the table.
 
 Under `--stateless-nonce` the listener also answers a request carrying a forged
 MESSAGE-INTEGRITY without building a session (see
@@ -57,7 +58,9 @@ this server never issued, `437`/`441`/`400` for malformed credentials
 attributes — go to an equally unverified source, so they draw on the same
 per-source budget and are suppressed the same way. They are logged as
 `unauthorized-response rate-limit exceeded` rather than the `401` line, and they
-do not touch the Prometheus 401 counters, which stay 401-only. A real client
+do not touch the Prometheus 401 counters, which stay 401-only. The session path
+uses the same budget for unsigned UDP errors such as `400`, `420`, and `438`.
+A real client
 needs one `438` to re-authenticate when its nonce expires; at the default 10
 replies/s that is never suppressed.
 
@@ -161,8 +164,8 @@ sequentially consistent, so callers never reason about per-platform ordering.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--unauthorized-ratelimit[=<mode>]` | off | Per-source 401 rate-limiting on UDP. `<mode>` is `enforce` (the default when the flag has no value; `on`/`yes`/`true` mean the same), `observe` or `off`. |
-| `--unauthorized-ratelimit-rps=<count>` | `10` | Max 401 responses per source IP per second. |
+| `--unauthorized-ratelimit[=<mode>]` | off | Per-source unauthenticated error response rate-limiting on UDP. `<mode>` is `enforce` (the default when the flag has no value; `on`/`yes`/`true` mean the same), `observe` or `off`. |
+| `--unauthorized-ratelimit-rps=<count>` | `10` | Max unauthenticated UDP error responses per source IP per second. |
 
 A non-positive value for the threshold is rejected with a warning and falls
 back to the default. The default (10 per second) is well above any legitimate
@@ -240,7 +243,7 @@ The feature is built to be effectively free on the data path:
 - **Per-request cost**: one hash (a few multiplies/xors over 4 or 16 bytes),
   one array index, and a handful of atomic operations on a single bucket. No
   allocation, no syscall, no lock, no list traversal — O(1) with a tiny
-  constant. It only runs on requests that already reached the `401` branch, so
+  constant. It only runs on unauthenticated UDP error responses, so
   it adds nothing to authenticated relay traffic (the throughput the load tests
   in [CLAUDE.md](../CLAUDE.md) measure).
 - **Memory**: a single static `ratelimit_table` of `4096 * 20 B ≈ 80 KiB` (five

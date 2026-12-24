@@ -4577,15 +4577,26 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
 
     *resp_constructed = 1;
   }
-  /* UDP 401 responses are the reflection surface. Metrics cover the
-   * response decision even when mitigation is disabled. */
-  if (err_code == 401 && !no_response && get_ioa_socket_type(ss->client_socket) == UDP_SOCKET) {
+  if (!err_code && !(*resp_constructed) && !no_response) {
+    err_code = 400;
+  }
+
+  const bool udp_socket = get_ioa_socket_type(ss->client_socket) == UDP_SOCKET;
+  if (err_code == 401 && !no_response && udp_socket) {
     if (server->unauthenticated_401_request_cb) {
       server->unauthenticated_401_request_cb();
     }
-    if (turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket), 401)) {
+  }
+  /* Charge 401 replies and unsigned preallocation errors. */
+  if (err_code && !no_response && udp_socket &&
+      (err_code == 401 || (!message_integrity && !is_allocation_valid(&ss->alloc)))) {
+    if (turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket),
+                                                     err_code)) {
       no_response = 1;
-    } else if (server->unauthenticated_401_response_cb) {
+    }
+  }
+  if (err_code == 401 && !no_response && udp_socket) {
+    if (server->unauthenticated_401_response_cb) {
       server->unauthenticated_401_response_cb();
     }
   }
@@ -4727,6 +4738,16 @@ static int handle_old_stun_command(turn_turnserver *server, ts_ur_super_session 
     ioa_network_buffer_set_size(nbh, len);
 
     *resp_constructed = 1;
+  }
+
+  if (!err_code && !(*resp_constructed) && !no_response) {
+    err_code = 400;
+  }
+  if (err_code && !no_response && get_ioa_socket_type(ss->client_socket) == UDP_SOCKET &&
+      !is_allocation_valid(&ss->alloc) &&
+      turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket),
+                                                   err_code)) {
+    no_response = 1;
   }
 
   if (!no_response) {

@@ -263,6 +263,18 @@ assert_prom_metric_nonzero "turn_ratelimit_occupied_buckets" "$prom_metrics"
 assert_prom_metric_nonzero "turn_ratelimit_total_buckets" "$prom_metrics"
 stop_turnserver
 
+echo "Running turnserver with prometheus suppressed Binding metrics"
+start_turnserver --prometheus --prometheus-address="127.0.0.1" --prometheus-port="8081" \
+  --use-auth-secret --static-auth-secret=secret --realm=north.gov \
+  --allow-loopback-peers --listening-port=3479 \
+  --unauthorized-ratelimit --unauthorized-ratelimit-rps=1
+assert_prom_response "http://127.0.0.1:8081/metrics"
+if ! python3 scripts/suppressed_binding_metric.py; then
+  echo "FAIL: suppressed Binding metric regression"
+  exit 1
+fi
+stop_turnserver
+
 # Observe mode: every 401 is still sent, and the would-be suppressions are
 # counted separately from the dropped responses.
 echo "Running turnserver with prometheus 401 mitigation counters, observe mode"

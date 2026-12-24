@@ -2,6 +2,8 @@
 """Regression for unauthenticated UDP replies that once retained full sessions."""
 
 import argparse
+import hashlib
+import hmac
 import os
 import socket
 import struct
@@ -28,6 +30,18 @@ def request(method, attrs=()):
     return struct.pack("!HHI12s", method, len(body), COOKIE, os.urandom(12)) + body
 
 
+def legacy_request(method, attrs=()):
+    body = b"".join(attribute(kind, value) for kind, value in attrs)
+    return struct.pack("!HH", method, len(body)) + os.urandom(16) + body
+
+
+def authenticated_request(method, attrs, key):
+    body = b"".join(attribute(kind, value) for kind, value in attrs)
+    header = struct.pack("!HHI12s", method, len(body) + 24, COOKIE, os.urandom(12))
+    integrity = hmac.new(key, header + body, hashlib.sha1).digest()
+    return header + body + attribute(MESSAGE_INTEGRITY, integrity)
+
+
 def exchange(sock, packet):
     sock.sendto(packet, ("127.0.0.1", PORT))
     response = sock.recvfrom(4096)[0]
@@ -43,6 +57,33 @@ def exchange(sock, packet):
     error = attrs.get(ERROR_CODE)
     code = (error[2] & 7) * 100 + error[3] if error and len(error) >= 4 else 0
     return kind, code, attrs
+
+
+def expect_rate_limited(sock, packet, expected_code, expected_cookie=COOKIE):
+    deadline = time.monotonic() + 3
+    received = 0
+    while time.monotonic() < deadline:
+        sock.sendto(packet, ("127.0.0.1", PORT))
+        try:
+            response = sock.recvfrom(4096)[0]
+        except socket.timeout:
+            if received:
+                return
+            continue
+        kind, length, cookie = struct.unpack_from("!HHI", response)
+        attrs = {}
+        offset = 20
+        while offset + 4 <= length + 20:
+            attr_type, attr_length = struct.unpack_from("!HH", response, offset)
+            attrs[attr_type] = response[offset + 4 : offset + 4 + attr_length]
+            offset += 4 + attr_length + (-attr_length % 4)
+        error = attrs.get(ERROR_CODE)
+        code = (error[2] & 7) * 100 + error[3] if error and len(error) >= 4 else 0
+        if ((expected_cookie is not None and cookie != expected_cookie) or
+                length + 20 > len(response) or code != expected_code):
+            raise AssertionError(f"expected {expected_code}, got {code}")
+        received += 1
+    raise AssertionError("rate limit did not suppress a response within 3 seconds")
 
 
 def socket_pair():
@@ -65,7 +106,8 @@ def expect_repeated(packet, expected_code):
             client.close()
 
 
-def start_server(binary, log, alternate=False, secure_stun=False):
+def start_server(binary, log, alternate=False, secure_stun=False, rate_limit=False, stateful_nonce=False,
+                 legacy_compatibility=False):
     log.seek(0)
     log.truncate(0)
     command = [
@@ -87,6 +129,12 @@ def start_server(binary, log, alternate=False, secure_stun=False):
         command.append("--alternate-server=127.0.0.2:3700")
     if secure_stun:
         command.append("--secure-stun")
+    if rate_limit:
+        command.extend(["--unauthorized-ratelimit", "--unauthorized-ratelimit-rps=1"])
+    if stateful_nonce:
+        command.append("--stateless-nonce=false")
+    if legacy_compatibility:
+        command.append("--rfc3489-compatibility")
     process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(100):
         if process.poll() is not None:
@@ -153,6 +201,61 @@ def run(binary, log):
         server.terminate()
         server.wait(timeout=5)
 
+    server = start_server(binary, log, rate_limit=True)
+    try:
+        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        client.bind(("127.0.0.1", 0))
+        client.settimeout(0.5)
+        try:
+            transport = (REQUESTED_TRANSPORT, b"\x11\0\0\0")
+            _, code, challenge = exchange(client, request(0x0003, [transport]))
+            if code != 401 or REALM not in challenge or NONCE not in challenge:
+                raise AssertionError("missing allocation challenge")
+            key = hashlib.md5(b"testuser:" + challenge[REALM] + b":testpass").digest()
+            attrs = [(USERNAME, b"testuser"), (REALM, challenge[REALM]),
+                     (NONCE, challenge[NONCE]), transport]
+            kind, code, _ = exchange(client, authenticated_request(0x0003, attrs, key))
+            if kind != 0x0103 or code:
+                raise AssertionError(f"allocation failed: type={kind:#x}, code={code}")
+            expect_rate_limited(client, request(0x0004), 401)
+            print("OK: allocated-session 401 shares the response budget")
+        finally:
+            client.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+    server = start_server(binary, log, rate_limit=True, legacy_compatibility=True)
+    try:
+        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        client.bind(("127.0.0.1", 0))
+        client.settimeout(0.5)
+        try:
+            packet = legacy_request(0x0001, [(0x000F, b"")])
+            expected_cookie = struct.unpack_from("!I", packet, 4)[0]
+            expect_rate_limited(client, packet, 420, expected_cookie)
+            print("OK: legacy Binding 420 shares the response budget")
+        finally:
+            client.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+    server = start_server(binary, log, secure_stun=True, rate_limit=True, stateful_nonce=True)
+    try:
+        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        client.bind(("127.0.0.1", 0))
+        client.settimeout(0.5)
+        try:
+            packet = request(0x0003, [(MESSAGE_INTEGRITY, b"\0" * 20)])
+            expect_rate_limited(client, packet, 400)
+            print("OK: session-path unauthenticated 400 shares the response budget")
+        finally:
+            client.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
     server = start_server(binary, log, secure_stun=True)
     try:
         expect_repeated(request(0x0001, [(MESSAGE_INTEGRITY, b"\0" * 20)]), 400)
@@ -165,6 +268,21 @@ def run(binary, log):
     try:
         expect_repeated(request(0x0003), 300)
         print("OK: alternate-server redirect releases admission after 300")
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+    server = start_server(binary, log, rate_limit=True)
+    try:
+        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        client.bind(("127.0.0.1", 0))
+        client.settimeout(0.5)
+        try:
+            packet = request(0x0001, [(0x000F, b"")])
+            expect_rate_limited(client, packet, 420)
+            print("OK: unauthenticated 420 shares the response budget")
+        finally:
+            client.close()
     finally:
         server.terminate()
         server.wait(timeout=5)
