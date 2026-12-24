@@ -459,6 +459,9 @@ static ioa_socket_handle dtls_server_input_handler(dtls_listener_relay_server_ty
  * here; false means "fall through to the regular per-session path". Every
  * branch below is matched against handle_turn_command's behavior for a
  * brand-new session so that the bytes on the wire are identical. */
+static bool udp_unauthenticated_reply_ratelimited(dtls_listener_relay_server_type *server, const ioa_addr *src,
+                                                  int err_code);
+
 static bool udp_stateless_binding_fast_path(dtls_listener_relay_server_type *server, ioa_socket_handle listen_s,
                                             ioa_net_data *nd) {
   turn_turnserver *ts = server->ts;
@@ -536,6 +539,11 @@ static bool udp_stateless_binding_fast_path(dtls_listener_relay_server_type *ser
   size_t rlen = ioa_network_buffer_get_size(nbh);
 
   if (ua_num > 0) {
+    if (udp_unauthenticated_reply_ratelimited(server, &(nd->src_addr), 420)) {
+      ioa_network_buffer_delete(server->e, nbh);
+      stun_report_binding(NULL, STUN_PROMETHEUS_METRIC_TYPE_ERROR);
+      return true;
+    }
     stun_init_error_response_str(STUN_METHOD_BINDING, ioa_network_buffer_data(nbh), &rlen, 420, NULL, &tid,
                                  ts->include_reason_string);
     stun_attr_add_str(ioa_network_buffer_data(nbh), &rlen, STUN_ATTRIBUTE_UNKNOWN_ATTRIBUTES,

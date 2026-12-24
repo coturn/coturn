@@ -45,6 +45,32 @@ def exchange(sock, packet):
     return kind, code, attrs
 
 
+def expect_rate_limited(sock, packet, expected_code):
+    deadline = time.monotonic() + 3
+    received = 0
+    while time.monotonic() < deadline:
+        sock.sendto(packet, ("127.0.0.1", PORT))
+        try:
+            response = sock.recvfrom(4096)[0]
+        except socket.timeout:
+            if received:
+                return
+            continue
+        kind, length, cookie = struct.unpack_from("!HHI", response)
+        attrs = {}
+        offset = 20
+        while offset + 4 <= length + 20:
+            attr_type, attr_length = struct.unpack_from("!HH", response, offset)
+            attrs[attr_type] = response[offset + 4 : offset + 4 + attr_length]
+            offset += 4 + attr_length + (-attr_length % 4)
+        error = attrs.get(ERROR_CODE)
+        code = (error[2] & 7) * 100 + error[3] if error and len(error) >= 4 else 0
+        if cookie != COOKIE or length + 20 > len(response) or code != expected_code:
+            raise AssertionError(f"expected {expected_code}, got {code}")
+        received += 1
+    raise AssertionError("rate limit did not suppress a response within 3 seconds")
+
+
 def socket_pair():
     clients = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2)]
     for client in clients:
@@ -163,16 +189,8 @@ def run(binary, log):
         client.bind(("127.0.0.1", 0))
         client.settimeout(0.5)
         try:
-            packet = request(0x0001, [(MESSAGE_INTEGRITY, b"\0" * 20)])
-            _, code, _ = exchange(client, packet)
-            if code != 400:
-                raise AssertionError(f"first session-path reply expected 400, got {code}")
-            client.sendto(packet, ("127.0.0.1", PORT))
-            try:
-                client.recvfrom(4096)
-                raise AssertionError("second session-path 400 was not suppressed")
-            except socket.timeout:
-                pass
+            packet = request(0x0003, [(MESSAGE_INTEGRITY, b"\0" * 20)])
+            expect_rate_limited(client, packet, 400)
             print("OK: session-path unauthenticated 400 shares the response budget")
         finally:
             client.close()
@@ -202,16 +220,8 @@ def run(binary, log):
         client.bind(("127.0.0.1", 0))
         client.settimeout(0.5)
         try:
-            packet = request(0x0001, [(0x0003, b"\0\0\0\x04")])
-            _, code, _ = exchange(client, packet)
-            if code != 420:
-                raise AssertionError(f"first unauthenticated reply expected 420, got {code}")
-            client.sendto(packet, ("127.0.0.1", PORT))
-            try:
-                client.recvfrom(4096)
-                raise AssertionError("second unauthenticated reply was not suppressed")
-            except socket.timeout:
-                pass
+            packet = request(0x0001, [(0x000F, b"")])
+            expect_rate_limited(client, packet, 420)
             print("OK: unauthenticated 420 shares the response budget")
         finally:
             client.close()

@@ -4577,16 +4577,25 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
 
     *resp_constructed = 1;
   }
-  /* Charge every unsigned UDP error sent before an allocation is established. */
-  if (err_code && !no_response && !message_integrity && !is_allocation_valid(&ss->alloc) &&
-      get_ioa_socket_type(ss->client_socket) == UDP_SOCKET) {
-    if (err_code == 401 && server->unauthenticated_401_request_cb) {
+  if (!err_code && !(*resp_constructed) && !no_response) {
+    err_code = 400;
+  }
+
+  const bool udp_socket = get_ioa_socket_type(ss->client_socket) == UDP_SOCKET;
+  if (err_code == 401 && !no_response && udp_socket) {
+    if (server->unauthenticated_401_request_cb) {
       server->unauthenticated_401_request_cb();
     }
+  }
+  /* Charge unsigned UDP errors before an allocation is established. */
+  if (err_code && !no_response && !message_integrity && !is_allocation_valid(&ss->alloc) && udp_socket) {
     if (turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket),
                                                      err_code)) {
       no_response = 1;
-    } else if (err_code == 401 && server->unauthenticated_401_response_cb) {
+    }
+  }
+  if (err_code == 401 && !no_response && udp_socket) {
+    if (server->unauthenticated_401_response_cb) {
       server->unauthenticated_401_response_cb();
     }
   }
