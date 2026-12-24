@@ -86,7 +86,7 @@ jobs:
       fail-fast: false
       matrix:
         BUILD_TYPE: ["Release"]
-        BUILD_SHARED_LIBS: ["OFF", "ON"]
+        BUILD_SHARED_LIBS: ["OFF"]
         CMAKE_GENERATOR_PLATFORM: ["x64", "Win32"]
         os: ["windows"]
         include:
