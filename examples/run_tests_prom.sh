@@ -219,6 +219,7 @@ start_turnserver --prometheus --prometheus-address="127.0.0.1" --prometheus-port
   --allow-loopback-peers --listening-port=3479 \
   --unauthorized-ratelimit --unauthorized-ratelimit-rps=1
 assert_prom_response "http://127.0.0.1:8081/metrics"
+python3 scripts/suppressed_binding_metric.py
 # The two 401-mitigation metric families have deliberately different exposure
 # timing, and a single bad-cred client run satisfies only one at a time:
 #   * turn_unauthenticated_401_* are per-thread accumulators flushed into the

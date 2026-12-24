@@ -2,6 +2,8 @@
 """Regression for unauthenticated UDP replies that once retained full sessions."""
 
 import argparse
+import hashlib
+import hmac
 import os
 import socket
 import struct
@@ -31,6 +33,13 @@ def request(method, attrs=()):
 def legacy_request(method, attrs=()):
     body = b"".join(attribute(kind, value) for kind, value in attrs)
     return struct.pack("!HH", method, len(body)) + os.urandom(16) + body
+
+
+def authenticated_request(method, attrs, key):
+    body = b"".join(attribute(kind, value) for kind, value in attrs)
+    header = struct.pack("!HHI12s", method, len(body) + 24, COOKIE, os.urandom(12))
+    integrity = hmac.new(key, header + body, hashlib.sha1).digest()
+    return header + body + attribute(MESSAGE_INTEGRITY, integrity)
 
 
 def exchange(sock, packet):
@@ -188,6 +197,30 @@ def run(binary, log):
         finally:
             for client in clients:
                 client.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+    server = start_server(binary, log, rate_limit=True)
+    try:
+        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        client.bind(("127.0.0.1", 0))
+        client.settimeout(0.5)
+        try:
+            transport = (REQUESTED_TRANSPORT, b"\x11\0\0\0")
+            _, code, challenge = exchange(client, request(0x0003, [transport]))
+            if code != 401 or REALM not in challenge or NONCE not in challenge:
+                raise AssertionError("missing allocation challenge")
+            key = hashlib.md5(b"testuser:" + challenge[REALM] + b":testpass").digest()
+            attrs = [(USERNAME, b"testuser"), (REALM, challenge[REALM]),
+                     (NONCE, challenge[NONCE]), transport]
+            kind, code, _ = exchange(client, authenticated_request(0x0003, attrs, key))
+            if kind != 0x0103 or code:
+                raise AssertionError(f"allocation failed: type={kind:#x}, code={code}")
+            expect_rate_limited(client, request(0x0004), 401)
+            print("OK: allocated-session 401 shares the response budget")
+        finally:
+            client.close()
     finally:
         server.terminate()
         server.wait(timeout=5)
