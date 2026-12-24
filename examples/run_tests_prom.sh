@@ -219,7 +219,6 @@ start_turnserver --prometheus --prometheus-address="127.0.0.1" --prometheus-port
   --allow-loopback-peers --listening-port=3479 \
   --unauthorized-ratelimit --unauthorized-ratelimit-rps=1
 assert_prom_response "http://127.0.0.1:8081/metrics"
-python3 scripts/suppressed_binding_metric.py
 # The two 401-mitigation metric families have deliberately different exposure
 # timing, and a single bad-cred client run satisfies only one at a time:
 #   * turn_unauthenticated_401_* are per-thread accumulators flushed into the
@@ -262,6 +261,18 @@ assert_prom_metric_zero "turn_unauthenticated_401_would_drop_responses" "$prom_m
 # fixed table size. (Collisions stay 0 with one source, so are not asserted here.)
 assert_prom_metric_nonzero "turn_ratelimit_occupied_buckets" "$prom_metrics"
 assert_prom_metric_nonzero "turn_ratelimit_total_buckets" "$prom_metrics"
+stop_turnserver
+
+echo "Running turnserver with prometheus suppressed Binding metrics"
+start_turnserver --prometheus --prometheus-address="127.0.0.1" --prometheus-port="8081" \
+  --use-auth-secret --static-auth-secret=secret --realm=north.gov \
+  --allow-loopback-peers --listening-port=3479 \
+  --unauthorized-ratelimit --unauthorized-ratelimit-rps=1
+assert_prom_response "http://127.0.0.1:8081/metrics"
+if ! python3 scripts/suppressed_binding_metric.py; then
+  echo "FAIL: suppressed Binding metric regression"
+  exit 1
+fi
 stop_turnserver
 
 # Observe mode: every 401 is still sent, and the would-be suppressions are
