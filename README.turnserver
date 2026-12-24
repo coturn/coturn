@@ -771,13 +771,13 @@ Options with values:
 			--stun-backward-compatibility. Operators who set that option in order to serve
 			classic-STUN clients should now set --rfc3489-compatibility instead, or both
 			options to retain the exact previous behavior.
---unauthorized-ratelimit		Enable per-source rate-limiting of 401 Unauthorized responses on UDP. Mitigates
+--unauthorized-ratelimit		Enable per-source rate-limiting of unauthenticated UDP error responses. Mitigates
 			reflection/amplification abuse where attackers spoof a victim's source address to
 			bounce 401 challenges off the server. Off by default; opt in explicitly.
 			An optional value selects the mode: enforce (the default when no value is
 			given; on/yes/true mean the same), observe (count and log the replies that
 			would be suppressed, but still send them), or off.
---unauthorized-ratelimit-rps=<count>		Maximum number of 401 Unauthorized responses to send per source IP per second. Default 10.
+--unauthorized-ratelimit-rps=<count>		Maximum number of unauthenticated UDP error responses to send per source IP per second. Default 10.
 
 ==================================
 

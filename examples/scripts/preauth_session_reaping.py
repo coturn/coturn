@@ -65,7 +65,7 @@ def expect_repeated(packet, expected_code):
             client.close()
 
 
-def start_server(binary, log, alternate=False, secure_stun=False):
+def start_server(binary, log, alternate=False, secure_stun=False, rate_limit=False, stateful_nonce=False):
     log.seek(0)
     log.truncate(0)
     command = [
@@ -87,6 +87,10 @@ def start_server(binary, log, alternate=False, secure_stun=False):
         command.append("--alternate-server=127.0.0.2:3700")
     if secure_stun:
         command.append("--secure-stun")
+    if rate_limit:
+        command.extend(["--unauthorized-ratelimit", "--unauthorized-ratelimit-rps=1"])
+    if stateful_nonce:
+        command.append("--stateless-nonce=false")
     process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(100):
         if process.poll() is not None:
@@ -153,6 +157,29 @@ def run(binary, log):
         server.terminate()
         server.wait(timeout=5)
 
+    server = start_server(binary, log, secure_stun=True, rate_limit=True, stateful_nonce=True)
+    try:
+        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        client.bind(("127.0.0.1", 0))
+        client.settimeout(0.5)
+        try:
+            packet = request(0x0001, [(MESSAGE_INTEGRITY, b"\0" * 20)])
+            _, code, _ = exchange(client, packet)
+            if code != 400:
+                raise AssertionError(f"first session-path reply expected 400, got {code}")
+            client.sendto(packet, ("127.0.0.1", PORT))
+            try:
+                client.recvfrom(4096)
+                raise AssertionError("second session-path 400 was not suppressed")
+            except socket.timeout:
+                pass
+            print("OK: session-path unauthenticated 400 shares the response budget")
+        finally:
+            client.close()
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
     server = start_server(binary, log, secure_stun=True)
     try:
         expect_repeated(request(0x0001, [(MESSAGE_INTEGRITY, b"\0" * 20)]), 400)
@@ -165,6 +192,29 @@ def run(binary, log):
     try:
         expect_repeated(request(0x0003), 300)
         print("OK: alternate-server redirect releases admission after 300")
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+    server = start_server(binary, log, rate_limit=True)
+    try:
+        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        client.bind(("127.0.0.1", 0))
+        client.settimeout(0.5)
+        try:
+            packet = request(0x0001, [(0x0003, b"\0\0\0\x04")])
+            _, code, _ = exchange(client, packet)
+            if code != 420:
+                raise AssertionError(f"first unauthenticated reply expected 420, got {code}")
+            client.sendto(packet, ("127.0.0.1", PORT))
+            try:
+                client.recvfrom(4096)
+                raise AssertionError("second unauthenticated reply was not suppressed")
+            except socket.timeout:
+                pass
+            print("OK: unauthenticated 420 shares the response budget")
+        finally:
+            client.close()
     finally:
         server.terminate()
         server.wait(timeout=5)

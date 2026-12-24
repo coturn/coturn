@@ -4577,15 +4577,16 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
 
     *resp_constructed = 1;
   }
-  /* UDP 401 responses are the reflection surface. Metrics cover the
-   * response decision even when mitigation is disabled. */
-  if (err_code == 401 && !no_response && get_ioa_socket_type(ss->client_socket) == UDP_SOCKET) {
-    if (server->unauthenticated_401_request_cb) {
+  /* Charge every unsigned UDP error sent before an allocation is established. */
+  if (err_code && !no_response && !message_integrity && !is_allocation_valid(&ss->alloc) &&
+      get_ioa_socket_type(ss->client_socket) == UDP_SOCKET) {
+    if (err_code == 401 && server->unauthenticated_401_request_cb) {
       server->unauthenticated_401_request_cb();
     }
-    if (turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket), 401)) {
+    if (turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket),
+                                                     err_code)) {
       no_response = 1;
-    } else if (server->unauthenticated_401_response_cb) {
+    } else if (err_code == 401 && server->unauthenticated_401_response_cb) {
       server->unauthenticated_401_response_cb();
     }
   }

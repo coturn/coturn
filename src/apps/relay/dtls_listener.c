@@ -579,15 +579,18 @@ static bool udp_stateless_binding_fast_path(dtls_listener_relay_server_type *ser
   return true;
 }
 
-/* Copy a NUL-terminated attribute value out of a request. An over-long value
- * is truncated exactly as check_stun_auth() truncates it, so both paths judge
- * the same string. Returns false when the attribute is absent. */
-static bool udp_get_string_attr(const uint8_t *data, size_t len, uint16_t attr_type, char *out, size_t out_size) {
+/* Preserve the session auth path's length limit before comparing attributes. */
+static bool udp_get_string_attr(const uint8_t *data, size_t len, uint16_t attr_type, char *out, size_t out_size,
+                                bool *too_long) {
   stun_attr_ref sar = stun_attr_get_first_covered_by_type_str(data, len, attr_type);
   if (!sar) {
     return false;
   }
-  const size_t alen = min((size_t)stun_attr_get_len(sar), out_size - 1);
+  const size_t alen = (size_t)stun_attr_get_len(sar);
+  if (alen >= out_size) {
+    *too_long = true;
+    return false;
+  }
   if (alen) {
     memcpy(out, stun_attr_get_value(sar), alen);
   }
@@ -839,9 +842,13 @@ static bool udp_stateless_fast_path(dtls_listener_relay_server_type *server, ioa
     int err_code = 400;
     const uint8_t *reason = NULL;
     bool challenge = false;
+    bool too_long = false;
 
-    if (!udp_get_string_attr(data, len, STUN_ATTRIBUTE_REALM, realm, sizeof(realm)) ||
-        !is_secure_string((const uint8_t *)realm, 0)) {
+    if (!udp_get_string_attr(data, len, STUN_ATTRIBUTE_REALM, realm, sizeof(realm), &too_long)) {
+      if (too_long) {
+        reason = (const uint8_t *)"Realm is too long";
+      }
+    } else if (!is_secure_string((const uint8_t *)realm, 0)) {
       ;
     } else if (strcmp(realm, realm_options.name)) {
       if (method == STUN_METHOD_ALLOCATE) {
@@ -851,11 +858,16 @@ static bool udp_stateless_fast_path(dtls_listener_relay_server_type *server, ioa
         err_code = 441;
         reason = (const uint8_t *)"Wrong credentials: the realm value is incorrect";
       }
-    } else if (!udp_get_string_attr(data, len, STUN_ATTRIBUTE_USERNAME, usname, sizeof(usname)) ||
-               !is_secure_string((const uint8_t *)usname, 1)) {
+    } else if (!udp_get_string_attr(data, len, STUN_ATTRIBUTE_USERNAME, usname, sizeof(usname), &too_long)) {
+      if (too_long) {
+        reason = (const uint8_t *)"User name is too long";
+      }
+    } else if (!is_secure_string((const uint8_t *)usname, 1)) {
       ;
-    } else if (!udp_get_string_attr(data, len, STUN_ATTRIBUTE_NONCE, client_nonce, sizeof(client_nonce))) {
-      ;
+    } else if (!udp_get_string_attr(data, len, STUN_ATTRIBUTE_NONCE, client_nonce, sizeof(client_nonce), &too_long)) {
+      if (too_long) {
+        reason = (const uint8_t *)"Nonce is too long";
+      }
     } else if (turn_check_stateless_nonce(ts->stateless_nonce_key, ts->stateless_nonce_key_size, &(nd->src_addr),
                                           (uint32_t)turn_time(), turn_server_stateless_nonce_lifetime(ts), client_nonce,
                                           NULL)) {
