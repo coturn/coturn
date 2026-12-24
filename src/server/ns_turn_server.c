@@ -4587,8 +4587,9 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
       server->unauthenticated_401_request_cb();
     }
   }
-  /* Charge unsigned UDP errors before an allocation is established. */
-  if (err_code && !no_response && !message_integrity && !is_allocation_valid(&ss->alloc) && udp_socket) {
+  /* Charge 401 replies and unsigned preallocation errors. */
+  if (err_code && !no_response && udp_socket &&
+      (err_code == 401 || (!message_integrity && !is_allocation_valid(&ss->alloc)))) {
     if (turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket),
                                                      err_code)) {
       no_response = 1;
@@ -4737,6 +4738,16 @@ static int handle_old_stun_command(turn_turnserver *server, ts_ur_super_session 
     ioa_network_buffer_set_size(nbh, len);
 
     *resp_constructed = 1;
+  }
+
+  if (!err_code && !(*resp_constructed) && !no_response) {
+    err_code = 400;
+  }
+  if (err_code && !no_response && get_ioa_socket_type(ss->client_socket) == UDP_SOCKET &&
+      !is_allocation_valid(&ss->alloc) &&
+      turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket),
+                                                   err_code)) {
+    no_response = 1;
   }
 
   if (!no_response) {
