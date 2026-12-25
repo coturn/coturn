@@ -3484,8 +3484,18 @@ void close_ioa_socket_after_processing_if_necessary(ioa_socket_handle s) {
 
 static void socket_output_handler_bev(struct bufferevent *bev, void *arg) {
 
-  UNUSED_ARG(bev);
-  UNUSED_ARG(arg);
+  if (bev && arg) {
+    ioa_socket_handle s = (ioa_socket_handle)arg;
+    if (s->in_write) {
+      return;
+    }
+    if (s->magic == SOCKET_MAGIC && !s->done && s->bev == bev && s->close_after_flush &&
+        evbuffer_get_length(bufferevent_get_output(bev)) == 0) {
+      s->tobeclosed = 1;
+      close_ioa_socket_after_processing_if_necessary(s);
+      return;
+    }
+  }
 
   if (tcp_congestion_control) {
 
@@ -4655,6 +4665,12 @@ int ioa_socket_tobeclosed(ioa_socket_handle s) {
 void set_ioa_socket_tobeclosed(ioa_socket_handle s) {
   if (s) {
     s->tobeclosed = 1;
+  }
+}
+
+void turn_close_ioa_socket_after_flush(ioa_socket_handle s) {
+  if (s) {
+    s->close_after_flush = true;
   }
 }
 

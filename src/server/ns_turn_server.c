@@ -5008,8 +5008,6 @@ static void client_to_be_allocated_timeout_handler(ioa_engine_handle e, void *ar
     to_close = 1;
   } else if (get_ioa_socket_type(s) == UDP_SOCKET && !is_allocation_valid(&ss->alloc)) {
     to_close = 1;
-  } else if (get_ioa_socket_app_type(s) == HTTPS_CLIENT_SOCKET) {
-    ;
   } else {
     ioa_socket_handle rs4 = ss->alloc.relay_sessions[ALLOC_IPV4_INDEX].s;
     ioa_socket_handle rs6 = ss->alloc.relay_sessions[ALLOC_IPV6_INDEX].s;
@@ -5529,7 +5527,12 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
 
           ioa_network_buffer_set_size(nbh_http, strlen(buffer));
           memcpy(ioa_network_buffer_data(nbh_http), buffer, strlen(buffer));
-          send_data_from_ioa_socket_nbh(ss->client_socket, NULL, nbh_http, TTL_IGNORE, TOS_IGNORE, NULL);
+          if (send_data_from_ioa_socket_nbh(ss->client_socket, NULL, nbh_http, TTL_IGNORE, TOS_IGNORE, NULL) < 0) {
+            ss->to_be_closed = true;
+          } else {
+            turn_close_ioa_socket_after_flush(ss->client_socket);
+          }
+          return 0;
         } else {
           ss->to_be_closed = true;
           return 0;

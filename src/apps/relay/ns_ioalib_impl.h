@@ -267,6 +267,7 @@ struct _ioa_socket {
   /* RFC6156: if IPv6 is involved, do not use DF: */
   int do_not_use_df;
   int tobeclosed;
+  bool close_after_flush;
   int broken;
   int default_ttl;
   int current_ttl;

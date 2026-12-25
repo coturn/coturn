@@ -126,6 +126,7 @@ SOCKET_TYPE get_ioa_socket_type(const ioa_socket_handle s) { return s->st; }
 int ioa_socket_tobeclosed(const ioa_socket_handle s) { return s->tobeclosed; }
 
 void set_ioa_socket_tobeclosed(ioa_socket_handle s) { s->tobeclosed = 1; }
+void turn_close_ioa_socket_after_flush(ioa_socket_handle s) { UNUSED_ARG(s); }
 
 ioa_socket_handle detach_ioa_socket(ioa_socket_handle s) {
   UNUSED_ARG(s);
