@@ -69,7 +69,7 @@ static inline void clear_relay_endpoint_session_data(relay_endpoint_session *cdi
 
 ////////// RFC 6062 TCP connection ////////
 
-#define MAX_UNSENT_BUFFER_SIZE (0x10)
+#define MAX_UNSENT_BUFFER_SIZE (16 * 1024)
 
 enum _TC_STATE {
   TC_STATE_UNKNOWN = 0,
@@ -86,7 +86,8 @@ typedef uint32_t tcp_connection_id;
 
 typedef struct {
   size_t sz;
-  ioa_network_buffer_handle *bufs;
+  size_t capacity;
+  uint8_t *data;
 } unsent_buffer;
 
 struct _tcp_connection {
@@ -239,9 +240,7 @@ tcp_connection *create_tcp_connection(uint8_t server_id, allocation *a, stun_tid
 void delete_tcp_connection(tcp_connection *tc);
 
 void clear_unsent_buffer(unsent_buffer *ub);
-void add_unsent_buffer(unsent_buffer *ub, ioa_network_buffer_handle nbh);
-ioa_network_buffer_handle top_unsent_buffer(unsent_buffer *ub);
-void pop_unsent_buffer(unsent_buffer *ub);
+bool add_unsent_buffer(unsent_buffer *ub, const uint8_t *data, size_t len);
 
 ///////////////////////////////////////////
 

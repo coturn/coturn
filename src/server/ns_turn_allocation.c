@@ -701,55 +701,34 @@ bool can_accept_tcp_connection_from_peer(allocation *a, ioa_addr *peer_addr, int
 
 void clear_unsent_buffer(unsent_buffer *ub) {
   if (ub) {
-    if (ub->bufs) {
-      for (size_t sz = 0; sz < ub->sz; sz++) {
-        ioa_network_buffer_handle nbh = ub->bufs[sz];
-        if (nbh) {
-          ioa_network_buffer_delete(NULL, nbh);
-          ub->bufs[sz] = NULL;
-        }
-      }
-      free(ub->bufs);
-      ub->bufs = NULL;
-    }
+    free(ub->data);
+    ub->data = NULL;
     ub->sz = 0;
+    ub->capacity = 0;
   }
 }
 
-void add_unsent_buffer(unsent_buffer *ub, ioa_network_buffer_handle nbh) {
-  if (!ub || (ub->sz >= MAX_UNSENT_BUFFER_SIZE)) {
-    ioa_network_buffer_delete(NULL, nbh);
-  } else {
-    ioa_network_buffer_handle *new_bufs =
-        (ioa_network_buffer_handle *)turn_realloc(ub->bufs, sizeof(ioa_network_buffer_handle) * (ub->sz + 1));
-    ub->bufs = new_bufs;
-    ub->bufs[ub->sz] = nbh;
-    ub->sz += 1;
+bool add_unsent_buffer(unsent_buffer *ub, const uint8_t *data, size_t len) {
+  if (!ub || !data || ub->sz > MAX_UNSENT_BUFFER_SIZE || len > MAX_UNSENT_BUFFER_SIZE - ub->sz) {
+    return false;
   }
-}
-
-ioa_network_buffer_handle top_unsent_buffer(unsent_buffer *ub) {
-  ioa_network_buffer_handle ret = NULL;
-  if (ub && ub->bufs && ub->sz) {
-    for (size_t sz = 0; sz < ub->sz; ++sz) {
-      if (ub->bufs[sz]) {
-        ret = ub->bufs[sz];
-        break;
+  if (len) {
+    const size_t needed = ub->sz + len;
+    if (needed > ub->capacity) {
+      size_t capacity = ub->capacity ? ub->capacity * 2 : 64;
+      if (capacity < needed) {
+        capacity = needed;
       }
-    }
-  }
-  return ret;
-}
-
-void pop_unsent_buffer(unsent_buffer *ub) {
-  if (ub && ub->bufs && ub->sz) {
-    for (size_t sz = 0; sz < ub->sz; ++sz) {
-      if (ub->bufs[sz]) {
-        ub->bufs[sz] = NULL;
-        break;
+      if (capacity > MAX_UNSENT_BUFFER_SIZE) {
+        capacity = MAX_UNSENT_BUFFER_SIZE;
       }
+      ub->data = turn_realloc(ub->data, capacity);
+      ub->capacity = capacity;
     }
+    memcpy(ub->data + ub->sz, data, len);
+    ub->sz = needed;
   }
+  return true;
 }
 
 //////////////////////////////////////////////////////////////////

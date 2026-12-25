@@ -2288,27 +2288,21 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
 
 /* RFC 6062 ==>> */
 
-static void tcp_deliver_delayed_buffer(unsent_buffer *ub, ioa_socket_handle s, ts_ur_super_session *ss) {
-  if (ub && s && ub->bufs && ub->sz && ss) {
-    size_t i = 0;
-    do {
-      ioa_network_buffer_handle nbh = top_unsent_buffer(ub);
-      if (!nbh) {
-        break;
-      }
-
-      const uint32_t bytes = (uint32_t)ioa_network_buffer_get_size(nbh);
-
-      const int ret = send_data_from_ioa_socket_nbh(s, NULL, nbh, TTL_IGNORE, TOS_IGNORE, NULL);
-      if (ret < 0) {
-        set_ioa_socket_tobeclosed(s);
-      } else {
-        ++(ss->sent_packets);
-        ss->sent_bytes += bytes;
-        turn_report_session_usage(ss, 0);
-      }
-      pop_unsent_buffer(ub);
-    } while (!ioa_socket_tobeclosed(s) && ((i++) < MAX_UNSENT_BUFFER_SIZE));
+static void tcp_deliver_delayed_buffer(unsent_buffer *ub, ioa_socket_handle s, ts_ur_super_session *ss,
+                                       ioa_engine_handle e) {
+  if (ub && s && ub->sz && ss) {
+    ioa_network_buffer_handle nbh = ioa_network_buffer_allocate(e);
+    memcpy(ioa_network_buffer_data(nbh), ub->data, ub->sz);
+    ioa_network_buffer_set_size(nbh, ub->sz);
+    const int ret = send_data_from_ioa_socket_nbh(s, NULL, nbh, TTL_IGNORE, TOS_IGNORE, NULL);
+    if (ret < 0) {
+      set_ioa_socket_tobeclosed(s);
+    } else {
+      ++(ss->sent_packets);
+      ss->sent_bytes += ub->sz;
+      turn_report_session_usage(ss, 0);
+    }
+    clear_unsent_buffer(ub);
   }
 }
 
@@ -2329,8 +2323,10 @@ static void tcp_peer_input_handler(ioa_socket_handle s, int event_type, ioa_net_
   }
 
   if ((tc->state != TC_STATE_READY) || !(tc->client_s)) {
-    add_unsent_buffer(&(tc->ub_to_client), in_buffer->nbh);
-    in_buffer->nbh = NULL;
+    if (!add_unsent_buffer(&(tc->ub_to_client), ioa_network_buffer_data(in_buffer->nbh),
+                           ioa_network_buffer_get_size(in_buffer->nbh))) {
+      set_ioa_socket_tobeclosed(s);
+    }
     return;
   }
 
@@ -2971,7 +2967,7 @@ int turnserver_accept_tcp_client_data_connection(turn_turnserver *server, tcp_co
 
     if (ss && !err_code) {
       send_data_from_ioa_socket_nbh(s, NULL, nbh, TTL_IGNORE, TOS_IGNORE, NULL);
-      tcp_deliver_delayed_buffer(&(tc->ub_to_client), s, ss);
+      tcp_deliver_delayed_buffer(&(tc->ub_to_client), s, ss, server->e);
       IOA_CLOSE_SOCKET(s_to_delete);
       FUNCEND;
       return 0;

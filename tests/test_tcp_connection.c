@@ -234,6 +234,47 @@ static void test_permission_does_not_bound_distinct_ports(void) {
   TEST_ASSERT_EQUAL_INT(508, err);
 }
 
+static void test_pending_peer_data_has_byte_limit(void) {
+  unsent_buffer pending = {0};
+  const uint8_t one = 0x5a;
+  for (size_t i = 0; i < MAX_UNSENT_BUFFER_SIZE; ++i) {
+    TEST_ASSERT_TRUE(add_unsent_buffer(&pending, &one, 1));
+  }
+  TEST_ASSERT_EQUAL_size_t(MAX_UNSENT_BUFFER_SIZE, pending.sz);
+  TEST_ASSERT_EQUAL_HEX8(one, pending.data[0]);
+  TEST_ASSERT_EQUAL_HEX8(one, pending.data[pending.sz - 1]);
+  TEST_ASSERT_FALSE(add_unsent_buffer(&pending, &one, 1));
+  TEST_ASSERT_EQUAL_size_t(MAX_UNSENT_BUFFER_SIZE, pending.sz);
+  clear_unsent_buffer(&pending);
+  TEST_ASSERT_NULL(pending.data);
+  TEST_ASSERT_EQUAL_size_t(0, pending.sz);
+  TEST_ASSERT_EQUAL_size_t(0, pending.capacity);
+}
+
+static void test_tiny_peer_reads_do_not_amplify_pending_memory(void) {
+  const uint8_t one = 0x5a;
+  size_t total_capacity = 0;
+  size_t total_payload = 0;
+
+  for (uint16_t port = 1; port <= TURN_MAX_TCP_CONNECTIONS_PER_ALLOCATION; ++port) {
+    ioa_addr peer = v4(port);
+    int err = 0;
+    tcp_connection *tc = add_peer(&alloc, &peer, &err);
+    TEST_ASSERT_NOT_NULL(tc);
+
+    for (size_t read = 0; read < 16; ++read) {
+      TEST_ASSERT_TRUE(add_unsent_buffer(&tc->ub_to_client, &one, 1));
+    }
+    TEST_ASSERT_EQUAL_size_t(16, tc->ub_to_client.sz);
+    TEST_ASSERT_LESS_OR_EQUAL_size_t(1024, tc->ub_to_client.capacity);
+    total_capacity += tc->ub_to_client.capacity;
+    total_payload += tc->ub_to_client.sz;
+  }
+
+  TEST_ASSERT_EQUAL_size_t(2048, total_payload);
+  TEST_ASSERT_LESS_OR_EQUAL_size_t(128 * 1024, total_capacity);
+}
+
 int main(void) {
   set_logfile("stdout");
 
@@ -247,5 +288,7 @@ int main(void) {
   RUN_TEST(test_ipv6_ports_count_toward_the_same_cap);
   RUN_TEST(test_cap_is_per_allocation);
   RUN_TEST(test_permission_does_not_bound_distinct_ports);
+  RUN_TEST(test_pending_peer_data_has_byte_limit);
+  RUN_TEST(test_tiny_peer_reads_do_not_amplify_pending_memory);
   return UNITY_END();
 }
