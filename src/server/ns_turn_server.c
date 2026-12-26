@@ -1513,6 +1513,9 @@ static int handle_turn_allocate(turn_turnserver *server, ts_ur_super_session *ss
     } else if (af4 && af6 && even_port > 0) {
       *err_code = 400;
       *reason = (const uint8_t *)"Even Port cannot be used with Dual Allocation";
+    } else if (server->no_even_port && even_port >= 0) {
+      *err_code = 508;
+      *reason = (const uint8_t *)"EVEN-PORT is disabled";
     } else {
 
       if (*(server->mobility)) {

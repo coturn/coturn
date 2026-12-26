@@ -149,6 +149,7 @@ turn_params_t turn_params = {
 
     false, /* no_tcp_relay */
     false, /* no_udp_relay */
+    false, /* no_even_port */
 
     "", /*listener_ifname*/
 
@@ -1334,6 +1335,8 @@ static char Usage[] =
     "                        Default: false on TLS builds, true without TLS support\n"
     " --dtls					Start DTLS client listeners.\n"
     "                        Default: false\n"
+    " --no-even-port                 Reject Allocate requests containing EVEN-PORT with error 508.\n"
+    "                                Recommended for WebRTC deployments using libwebrtc.\n"
     " --no-udp-relay					Do not allow UDP relay endpoints, use only TCP relay option.\n"
     "                        Default: false\n"
     " --no-tcp-relay					Do not allow TCP relay endpoints, use only UDP relay options.\n"
@@ -1712,6 +1715,7 @@ enum EXTRA_OPTS {
   NO_TLS_OPT,
   DTLS_OPT,
   NO_UDP_RELAY_OPT,
+  NO_EVEN_PORT_OPT,
   NO_TCP_RELAY_OPT,
   TLS_PORT_OPT,
   ALT_PORT_OPT,
@@ -1916,6 +1920,7 @@ static const struct myoption long_options[] = {
     {"no-tls", optional_argument, NULL, NO_TLS_OPT},
     {"dtls", optional_argument, NULL, DTLS_OPT},
     {"no-udp-relay", optional_argument, NULL, NO_UDP_RELAY_OPT},
+    {"no-even-port", optional_argument, NULL, NO_EVEN_PORT_OPT},
     {"no-tcp-relay", optional_argument, NULL, NO_TCP_RELAY_OPT},
     {"stale-nonce", optional_argument, NULL, STALE_NONCE_OPT},
     {"max-allocate-lifetime", optional_argument, NULL, MAX_ALLOCATE_LIFETIME_OPT},
@@ -2770,6 +2775,9 @@ static void set_option(int c, char *value) {
     break;
   case NO_TCP_OPT:
     turn_params.no_tcp = get_bool_value(value);
+    break;
+  case NO_EVEN_PORT_OPT:
+    turn_params.no_even_port = get_bool_value(value);
     break;
   case NO_UDP_RELAY_OPT:
     turn_params.no_udp_relay = get_bool_value(value);

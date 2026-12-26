@@ -241,6 +241,12 @@ Flags:
 
 --dtls			Start DTLS client listeners. DTLS is not started by default.
 
+--no-even-port		Reject Allocate requests containing EVEN-PORT with 508
+			(Insufficient Capacity), for either value of the R bit.
+			Recommended for WebRTC deployments using standard libwebrtc
+			clients, which omit EVEN-PORT from their TURN Allocate requests.
+			Disabled by default.
+
 --no-udp-relay		Do not allow UDP relay endpoints defined in RFC 5766,
 			use only TCP relay endpoints as defined in RFC 6062.
 
