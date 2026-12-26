@@ -240,6 +240,7 @@ typedef struct _turn_params_ {
 
   bool no_tcp_relay;
   bool no_udp_relay;
+  bool no_even_port;
 
   char listener_ifname[1025];
 

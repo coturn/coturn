@@ -357,6 +357,13 @@ Do not start TLS client listeners.
 Do not start DTLS client listeners.
 .TP
 .B
+\fB\-\-no\-even\-port\fP
+Reject Allocate requests containing EVEN-PORT with 508 (Insufficient Capacity),
+for either value of the R bit. Recommended for WebRTC deployments using
+standard libwebrtc clients, which omit EVEN-PORT from their TURN Allocate
+requests. Disabled by default.
+.TP
+.B
 \fB\-\-no\-udp\-relay\fP
 Do not allow UDP relay endpoints defined in RFC 5766,
 use only TCP relay endpoints as defined in RFC 6062.

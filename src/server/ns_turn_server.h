@@ -234,6 +234,7 @@ struct _turn_turnserver {
   /* Set to true on SIGUSR1 */
   bool is_draining;
 
+  bool no_even_port;
   bool multiplex_peer_mode;
 
   /* Both of these are pointers into turn_params so the CLI flags affect
