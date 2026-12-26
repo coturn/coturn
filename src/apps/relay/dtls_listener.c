@@ -81,6 +81,13 @@ typedef uint16_t in_port_t;
 #else
 #define RECVMMSG_IPV4_TOS_CMSG_SZ 0
 #endif
+#if defined(IP_PKTINFO)
+#define RECVMMSG_IPV4_PKTINFO_CMSG_SZ CMSG_SPACE(sizeof(struct in_pktinfo))
+#elif defined(IP_RECVDSTADDR)
+#define RECVMMSG_IPV4_PKTINFO_CMSG_SZ CMSG_SPACE(sizeof(struct in_addr))
+#else
+#define RECVMMSG_IPV4_PKTINFO_CMSG_SZ 0
+#endif
 #if defined(IPV6_RECVHOPLIMIT) || defined(IPV6_HOPLIMIT)
 #define RECVMMSG_IPV6_TTL_CMSG_SZ CMSG_SPACE(sizeof(int))
 #else
@@ -91,8 +98,13 @@ typedef uint16_t in_port_t;
 #else
 #define RECVMMSG_IPV6_TOS_CMSG_SZ 0
 #endif
-#define RECVMMSG_IPV4_CMSG_SZ (RECVMMSG_IPV4_TTL_CMSG_SZ + RECVMMSG_IPV4_TOS_CMSG_SZ)
-#define RECVMMSG_IPV6_CMSG_SZ (RECVMMSG_IPV6_TTL_CMSG_SZ + RECVMMSG_IPV6_TOS_CMSG_SZ)
+#if defined(IPV6_RECVPKTINFO) && defined(IPV6_PKTINFO)
+#define RECVMMSG_IPV6_PKTINFO_CMSG_SZ CMSG_SPACE(sizeof(struct in6_pktinfo))
+#else
+#define RECVMMSG_IPV6_PKTINFO_CMSG_SZ 0
+#endif
+#define RECVMMSG_IPV4_CMSG_SZ (RECVMMSG_IPV4_TTL_CMSG_SZ + RECVMMSG_IPV4_TOS_CMSG_SZ + RECVMMSG_IPV4_PKTINFO_CMSG_SZ)
+#define RECVMMSG_IPV6_CMSG_SZ (RECVMMSG_IPV6_TTL_CMSG_SZ + RECVMMSG_IPV6_TOS_CMSG_SZ + RECVMMSG_IPV6_PKTINFO_CMSG_SZ)
 #define RECVMMSG_CMSG_SZ                                                                                               \
   ((RECVMMSG_IPV4_CMSG_SZ > RECVMMSG_IPV6_CMSG_SZ) ? RECVMMSG_IPV4_CMSG_SZ : RECVMMSG_IPV6_CMSG_SZ)
 #define RECVMMSG_CMSG_ALLOC_SZ ((RECVMMSG_CMSG_SZ) > 0 ? (RECVMMSG_CMSG_SZ) : 1)
@@ -133,8 +145,12 @@ struct dtls_listener_relay_server_info {
 struct dtls_listener_recvmmsg_state {
   struct mmsghdr msgs[MAX_RECVMMSG_BATCH];
   struct iovec iovecs[MAX_RECVMMSG_BATCH];
-  char cmsgs[MAX_RECVMMSG_BATCH][RECVMMSG_CMSG_ALLOC_SZ];
+  union {
+    struct cmsghdr align;
+    char buf[RECVMMSG_CMSG_ALLOC_SZ];
+  } cmsgs[MAX_RECVMMSG_BATCH];
   ioa_addr src_addrs[MAX_RECVMMSG_BATCH];
+  ioa_addr dst_addrs[MAX_RECVMMSG_BATCH];
   int ttls[MAX_RECVMMSG_BATCH];
   int toss[MAX_RECVMMSG_BATCH];
   udp_packet_classification_t packet_types[MAX_RECVMMSG_BATCH];
@@ -398,7 +414,13 @@ static ioa_socket_handle dtls_server_input_handler(dtls_listener_relay_server_ty
    * HelloVerifyRequest and the later handshake flights reach the right source
    * and the cookie callbacks can read the peer from it. rbio: the ClientHello we
    * already read off the fd, wrapped in a memory BIO (EOF -> WANT_READ). */
-  BIO *wbio = BIO_new_dgram(s->fd, BIO_NOCLOSE);
+  const ioa_addr *local_addr =
+      !addr_any_no_port(&(server->sm.m.sm.nd.dst_addr)) ? &(server->sm.m.sm.nd.dst_addr) : &(server->addr);
+  const ioa_addr *pktinfo_src =
+      (addr_any_no_port(&(s->local_addr)) && !addr_any_no_port(&(server->sm.m.sm.nd.dst_addr)))
+          ? &(server->sm.m.sm.nd.dst_addr)
+          : NULL;
+  BIO *wbio = turn_bio_new_dgram_pktinfo(s->fd, pktinfo_src);
   (void)BIO_dgram_set_peer(wbio, (struct sockaddr *)&(server->sm.m.sm.nd.src_addr));
   BIO *rbio = BIO_new_mem_buf(ioa_network_buffer_data(nbh), (int)ioa_network_buffer_get_size(nbh));
   BIO_set_mem_eof_return(rbio, -1);
@@ -423,7 +445,7 @@ static ioa_socket_handle dtls_server_input_handler(dtls_listener_relay_server_ty
   }
 
   ioa_socket_handle ioas = create_ioa_socket_from_ssl(server->e, s, ssl, DTLS_SOCKET, CLIENT_SOCKET,
-                                                      &(server->sm.m.sm.nd.src_addr), &(server->addr));
+                                                      &(server->sm.m.sm.nd.src_addr), local_addr);
   if (!ioas) {
     turn_dtls_half_open_dec(&(server->sm.m.sm.nd.src_addr));
     SSL_free(ssl);
@@ -556,7 +578,8 @@ static bool udp_stateless_binding_fast_path(dtls_listener_relay_server_type *ser
     /* An RFC 5780 server advertises its alternate address on every Binding
      * response, not only on the CHANGE-REQUEST probes. */
     if (ts->rfc5780 && ts->alt_addr_cb) {
-      ioa_addr *response_origin = get_local_addr_from_ioa_socket(listen_s);
+      ioa_addr *response_origin =
+          !addr_any_no_port(&(nd->dst_addr)) ? &(nd->dst_addr) : get_local_addr_from_ioa_socket(listen_s);
       ioa_addr other_address = {0};
       if (response_origin && (ts->alt_addr_cb(response_origin, &other_address) == 0)) {
         stun_attr_add_addr_str(ioa_network_buffer_data(nbh), &rlen, STUN_ATTRIBUTE_RESPONSE_ORIGIN, response_origin);
@@ -580,7 +603,7 @@ static bool udp_stateless_binding_fast_path(dtls_listener_relay_server_type *ser
 
   stun_report_binding(NULL, ua_num ? STUN_PROMETHEUS_METRIC_TYPE_ERROR : STUN_PROMETHEUS_METRIC_TYPE_RESPONSE);
 
-  udp_send_message(server, nbh, &(nd->src_addr));
+  turn_udp_send_message_from(server, nbh, &(nd->src_addr), &(nd->dst_addr));
   ioa_network_buffer_delete(server->e, nbh);
 
   return true;
@@ -653,7 +676,7 @@ static void udp_send_stateless_error(dtls_listener_relay_server_type *server, io
   }
   ioa_network_buffer_set_size(nbh, rlen);
 
-  udp_send_message(server, nbh, &(nd->src_addr));
+  turn_udp_send_message_from(server, nbh, &(nd->src_addr), &(nd->dst_addr));
   ioa_network_buffer_delete(server->e, nbh);
 }
 
@@ -1107,8 +1130,10 @@ static int handle_udp_packet(dtls_listener_relay_server_type *server, struct mes
       if (!slot) {
         return 0;
       }
-      chs = create_ioa_socket_from_fd(ioa_eng, s->fd, s, UDP_SOCKET, CLIENT_SOCKET, &(sm->m.sm.nd.src_addr),
-                                      get_local_addr_from_ioa_socket(s));
+      const ioa_addr *local_addr =
+          !addr_any_no_port(&(sm->m.sm.nd.dst_addr)) ? &(sm->m.sm.nd.dst_addr) : get_local_addr_from_ioa_socket(s);
+      chs =
+          create_ioa_socket_from_fd(ioa_eng, s->fd, s, UDP_SOCKET, CLIENT_SOCKET, &(sm->m.sm.nd.src_addr), local_addr);
       if (!chs) {
         turn_udp_pending_release(&slot);
         return -1;
@@ -1143,8 +1168,9 @@ static int handle_udp_packet(dtls_listener_relay_server_type *server, struct mes
 }
 
 static int process_udp_datagram(dtls_listener_relay_server_type *server, ioa_socket_handle s,
-                                ioa_network_buffer_handle elem, const ioa_addr *src_addr, ssize_t bsize, int recv_ttl,
-                                int recv_tos, int packet_type, uint32_t *packets_processed, uint32_t *packets_dropped) {
+                                ioa_network_buffer_handle elem, const ioa_addr *src_addr, const ioa_addr *dst_addr,
+                                ssize_t bsize, int recv_ttl, int recv_tos, int packet_type, uint32_t *packets_processed,
+                                uint32_t *packets_dropped) {
   int rc = 0;
 
   server->sm.m.sm.s = s;
@@ -1153,6 +1179,14 @@ static int process_udp_datagram(dtls_listener_relay_server_type *server, ioa_soc
   server->sm.m.sm.nd.recv_tos = recv_tos;
   server->sm.m.sm.can_resume = 1;
   addr_cpy(&(server->sm.m.sm.nd.src_addr), src_addr);
+  if (dst_addr && !addr_any_no_port(dst_addr)) {
+    addr_cpy(&(server->sm.m.sm.nd.dst_addr), dst_addr);
+    if (addr_get_port(&(server->sm.m.sm.nd.dst_addr)) == 0) {
+      addr_set_port(&(server->sm.m.sm.nd.dst_addr), addr_get_port(&(server->addr)));
+    }
+  } else {
+    addr_set_any(&(server->sm.m.sm.nd.dst_addr));
+  }
 
   ioa_network_buffer_set_size(elem, (size_t)bsize);
 
@@ -1231,8 +1265,8 @@ static int ensure_recvmmsg_state(dtls_listener_relay_server_type *server) {
 
   for (unsigned int i = 0; i < MAX_RECVMMSG_BATCH; ++i) {
     ioa_init_recvmmsg_hdr(&(server->recvmmsg_state->msgs[i]), &(server->recvmmsg_state->iovecs[i]),
-                          &(server->recvmmsg_state->src_addrs[i]), server->recvmmsg_state->cmsgs[i], RECVMMSG_CMSG_SZ,
-                          (socklen_t)server->slen0, NULL, 0);
+                          &(server->recvmmsg_state->src_addrs[i]), server->recvmmsg_state->cmsgs[i].buf,
+                          RECVMMSG_CMSG_SZ, (socklen_t)server->slen0, NULL, 0);
     server->recvmmsg_state->elems[i] = ioa_network_buffer_allocate(server->e);
     if (!server->recvmmsg_state->elems[i]) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Cannot allocate recvmmsg batch buffer\n", __FUNCTION__);
@@ -1263,10 +1297,11 @@ static int receive_udp_batch_recvmmsg(dtls_listener_relay_server_type *server, e
 
     ioa_network_buffer_reset(state->elems[i]);
     addr_set_any(&(state->src_addrs[i]));
+    addr_set_any(&(state->dst_addrs[i]));
     state->ttls[i] = TTL_IGNORE;
     state->toss[i] = TOS_IGNORE;
     state->packet_types[i] = UDP_PACKET_CLASS_INVALID;
-    ioa_init_recvmmsg_hdr(&(state->msgs[i]), &(state->iovecs[i]), &(state->src_addrs[i]), state->cmsgs[i],
+    ioa_init_recvmmsg_hdr(&(state->msgs[i]), &(state->iovecs[i]), &(state->src_addrs[i]), state->cmsgs[i].buf,
                           RECVMMSG_CMSG_SZ, (socklen_t)server->slen0, ioa_network_buffer_data(state->elems[i]),
                           ioa_network_buffer_get_capacity_udp());
   }
@@ -1287,7 +1322,11 @@ static int receive_udp_batch_recvmmsg(dtls_listener_relay_server_type *server, e
 
   for (int j = 0; j < rc; ++j) {
     ioa_network_buffer_set_size(state->elems[j], state->msgs[j].msg_len);
-    ioa_parse_udp_recvmsg_cmsg(&(state->msgs[j].msg_hdr), &(state->ttls[j]), &(state->toss[j]), NULL);
+    ioa_parse_udp_recvmsg_cmsg(&(state->msgs[j].msg_hdr), &(state->ttls[j]), &(state->toss[j]), &(state->dst_addrs[j]),
+                               NULL);
+    if (!addr_any_no_port(&(state->dst_addrs[j]))) {
+      addr_set_port(&(state->dst_addrs[j]), addr_get_port(&(server->addr)));
+    }
     state->packet_types[j] =
         classify_udp_packet(ioa_network_buffer_data(state->elems[j]), ioa_network_buffer_get_size(state->elems[j]));
   }
@@ -1297,8 +1336,10 @@ static int receive_udp_batch_recvmmsg(dtls_listener_relay_server_type *server, e
 #endif
 
 static int create_new_connected_udp_socket(dtls_listener_relay_server_type *server, ioa_socket_handle s) {
+  const ioa_addr *local_addr =
+      !addr_any_no_port(&(server->sm.m.sm.nd.dst_addr)) ? &(server->sm.m.sm.nd.dst_addr) : &(s->local_addr);
 
-  evutil_socket_t udp_fd = socket(s->local_addr.ss.sa_family, CLIENT_DGRAM_SOCKET_TYPE, CLIENT_DGRAM_SOCKET_PROTOCOL);
+  evutil_socket_t udp_fd = socket(local_addr->ss.sa_family, CLIENT_DGRAM_SOCKET_TYPE, CLIENT_DGRAM_SOCKET_PROTOCOL);
   if (udp_fd < 0) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Cannot allocate new socket. Error: %s\n", __FUNCTION__, strerror(errno));
     return -1;
@@ -1314,13 +1355,13 @@ static int create_new_connected_udp_socket(dtls_listener_relay_server_type *serv
 
   ret->fd = udp_fd;
 
-  ret->family = s->family;
+  ret->family = local_addr->ss.sa_family;
   ret->st = s->st;
   ret->sat = CLIENT_SOCKET;
   ret->local_addr_known = 1;
-  addr_cpy(&(ret->local_addr), &(s->local_addr));
+  addr_cpy(&(ret->local_addr), local_addr);
 
-  if (addr_bind(udp_fd, &(s->local_addr), 1, 1, UDP_SOCKET) < 0) {
+  if (addr_bind(udp_fd, local_addr, 1, 1, UDP_SOCKET) < 0) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot bind new detached udp server socket to local addr\n");
     IOA_CLOSE_SOCKET(ret);
     return -1;
@@ -1440,9 +1481,10 @@ static void udp_server_input_handler(evutil_socket_t fd, short what, void *arg) 
         if (!state->elems[i]) {
           continue;
         }
-        const int keep_elem = process_udp_datagram(
-            server, s, state->elems[i], &(state->src_addrs[i]), (ssize_t)ioa_network_buffer_get_size(state->elems[i]),
-            state->ttls[i], state->toss[i], state->packet_types[i], &packets_processed, &packets_dropped);
+        const int keep_elem =
+            process_udp_datagram(server, s, state->elems[i], &(state->src_addrs[i]), &(state->dst_addrs[i]),
+                                 (ssize_t)ioa_network_buffer_get_size(state->elems[i]), state->ttls[i], state->toss[i],
+                                 state->packet_types[i], &packets_processed, &packets_dropped);
         if (keep_elem) {
           ioa_network_buffer_reset(state->elems[i]);
         } else {
@@ -1488,6 +1530,8 @@ start_udp_cycle:
   server->sm.m.sm.can_resume = 1;
 
   addr_set_any(&(server->sm.m.sm.nd.src_addr));
+  addr_set_any(&(server->sm.m.sm.nd.dst_addr));
+  ioa_addr dst_addr = {0};
 
   ssize_t bsize = 0;
 #if defined(WINDOWS)
@@ -1499,7 +1543,7 @@ start_udp_cycle:
 #endif
   bsize = udp_recvfrom(fd, &(server->sm.m.sm.nd.src_addr), &(server->addr), (char *)ioa_network_buffer_data(elem),
                        (int)ioa_network_buffer_get_capacity_udp(), &(server->sm.m.sm.nd.recv_ttl),
-                       &(server->sm.m.sm.nd.recv_tos), server->e->cmsg, flags, NULL);
+                       &(server->sm.m.sm.nd.recv_tos), server->e->cmsg, flags, NULL, &dst_addr);
 
   int conn_reset = is_connreset();
   int to_block = would_block();
@@ -1535,7 +1579,8 @@ start_udp_cycle:
     int tos = 0;
     socklen_t slen = server->slen0;
     udp_recvfrom(fd, &orig_addr, &(server->addr), buffer, (int)sizeof(buffer), &ttl, &tos, server->e->cmsg, eflags,
-                 &errcode);
+                 &errcode, NULL);
+    addr_set_any(&dst_addr);
     // try again...
     do {
       bsize = recvfrom(fd, ioa_network_buffer_data(elem), ioa_network_buffer_get_capacity_udp(), flags,
@@ -1574,7 +1619,7 @@ start_udp_cycle:
   int keep_elem = 1;
   if (bsize > 0) {
     udp_sendmmsg_batch_begin();
-    keep_elem = process_udp_datagram(server, s, elem, &(server->sm.m.sm.nd.src_addr), bsize,
+    keep_elem = process_udp_datagram(server, s, elem, &(server->sm.m.sm.nd.src_addr), &dst_addr, bsize,
                                      server->sm.m.sm.nd.recv_ttl, server->sm.m.sm.nd.recv_tos,
                                      (int)classify_udp_packet(ioa_network_buffer_data(elem), (size_t)bsize),
                                      &packets_processed, &packets_dropped);
@@ -1838,12 +1883,18 @@ ioa_engine_handle get_engine(dtls_listener_relay_server_type *server) {
 
 //////////// UDP send ////////////////
 
-void udp_send_message(dtls_listener_relay_server_type *server, ioa_network_buffer_handle nbh, ioa_addr *dest) {
+void turn_udp_send_message_from(dtls_listener_relay_server_type *server, ioa_network_buffer_handle nbh,
+                                const ioa_addr *dest, const ioa_addr *src) {
   if (server && dest && nbh && (server->udp_listen_s)) {
     /* The fd may still carry the TTL/TOS of a datagram relayed through a client socket. */
     turn_reset_socket_ttl_tos(server->udp_listen_s);
-    udp_send(server->udp_listen_s, dest, (char *)ioa_network_buffer_data(nbh), (int)ioa_network_buffer_get_size(nbh));
+    turn_udp_send_from(server->udp_listen_s, dest, src, (char *)ioa_network_buffer_data(nbh),
+                       (int)ioa_network_buffer_get_size(nbh));
   }
+}
+
+void udp_send_message(dtls_listener_relay_server_type *server, ioa_network_buffer_handle nbh, ioa_addr *dest) {
+  turn_udp_send_message_from(server, nbh, dest, NULL);
 }
 
 //////////////////////////////////////////////////////////////////
