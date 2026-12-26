@@ -670,6 +670,7 @@ static int send_socket_to_relay(turnserver_id id, uint64_t cid, stun_tid *tid, i
       sm.m.cb_sm.message_integrity = message_integrity;
 
       addr_cpy(&(sm.m.cb_sm.nd.src_addr), &(nd->src_addr));
+      addr_cpy(&(sm.m.cb_sm.nd.dst_addr), &(nd->dst_addr));
       sm.m.cb_sm.nd.recv_tos = nd->recv_tos;
       sm.m.cb_sm.nd.recv_ttl = nd->recv_ttl;
       sm.m.cb_sm.nd.nbh = nd->nbh;
@@ -687,6 +688,7 @@ static int send_socket_to_relay(turnserver_id id, uint64_t cid, stun_tid *tid, i
     if (nd && nd->nbh) {
       sm.m.sm.s = s;
       addr_cpy(&(sm.m.sm.nd.src_addr), &(nd->src_addr));
+      addr_cpy(&(sm.m.sm.nd.dst_addr), &(nd->dst_addr));
       sm.m.sm.nd.recv_tos = nd->recv_tos;
       sm.m.sm.nd.recv_ttl = nd->recv_ttl;
       sm.m.sm.nd.nbh = nd->nbh;
@@ -960,44 +962,53 @@ static void listener_receive_message(struct bufferevent *bev, void *ptr) {
       }
     }
 
-    size_t i;
     int found = 0;
-    for (i = 0; i < turn_params.listener.addrs_number; i++) {
+    size_t match = turn_params.listener.addrs_number;
+    size_t wildcard_match = match;
+    for (size_t i = 0; i < turn_params.listener.addrs_number; i++) {
+      if (!turn_params.listener.encaddrs || !turn_params.listener.encaddrs[i]) {
+        continue;
+      }
       if (addr_eq_no_port(turn_params.listener.encaddrs[i], &mm.m.tc.origin)) {
-        const uint16_t o_port = addr_get_port(&mm.m.tc.origin);
-        if (turn_params.listener.addrs_number == turn_params.listener.services_number) {
-          if (o_port == turn_params.listener_port) {
-            if (turn_params.listener.udp_services && turn_params.listener.udp_services[i] &&
-                turn_params.listener.udp_services[i][relay_thread_index]) {
-              found = 1;
-              udp_send_message(turn_params.listener.udp_services[i][relay_thread_index], mm.m.tc.nbh,
-                               &mm.m.tc.destination);
-            }
-          } else {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Wrong origin port(1): %hu\n", __FUNCTION__, o_port);
-          }
-        } else if ((turn_params.listener.addrs_number * 2) == turn_params.listener.services_number) {
-          if (o_port == turn_params.listener_port) {
-            if (turn_params.listener.udp_services && turn_params.listener.udp_services[i * 2] &&
-                turn_params.listener.udp_services[i * 2][relay_thread_index]) {
-              found = 1;
-              udp_send_message(turn_params.listener.udp_services[i * 2][relay_thread_index], mm.m.tc.nbh,
-                               &mm.m.tc.destination);
-            }
-          } else if (o_port == get_alt_listener_port()) {
-            if (turn_params.listener.udp_services && turn_params.listener.udp_services[i * 2 + 1] &&
-                turn_params.listener.udp_services[i * 2 + 1][relay_thread_index]) {
-              found = 1;
-              udp_send_message(turn_params.listener.udp_services[i * 2 + 1][relay_thread_index], mm.m.tc.nbh,
-                               &mm.m.tc.destination);
-            }
-          } else {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Wrong origin port(2): %hu\n", __FUNCTION__, o_port);
-          }
-        } else {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Wrong listener setup\n", __FUNCTION__);
-        }
+        match = i;
         break;
+      }
+      if (wildcard_match == turn_params.listener.addrs_number &&
+          turn_params.listener.encaddrs[i]->ss.sa_family == mm.m.tc.origin.ss.sa_family &&
+          addr_any_no_port(turn_params.listener.encaddrs[i])) {
+        wildcard_match = i;
+      }
+    }
+    if (match == turn_params.listener.addrs_number) {
+      match = wildcard_match;
+    }
+
+    if (match < turn_params.listener.addrs_number) {
+      const uint16_t o_port = addr_get_port(&mm.m.tc.origin);
+      size_t svc_idx = turn_params.listener.services_number;
+      if (turn_params.listener.addrs_number == turn_params.listener.services_number) {
+        if (o_port == turn_params.listener_port) {
+          svc_idx = match;
+        } else {
+          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Wrong origin port(1): %hu\n", __FUNCTION__, o_port);
+        }
+      } else if ((turn_params.listener.addrs_number * 2) == turn_params.listener.services_number) {
+        if (o_port == turn_params.listener_port) {
+          svc_idx = match * 2;
+        } else if (o_port == get_alt_listener_port()) {
+          svc_idx = match * 2 + 1;
+        } else {
+          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Wrong origin port(2): %hu\n", __FUNCTION__, o_port);
+        }
+      } else {
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: Wrong listener setup\n", __FUNCTION__);
+      }
+      if (svc_idx < turn_params.listener.services_number && turn_params.listener.udp_services &&
+          turn_params.listener.udp_services[svc_idx] &&
+          turn_params.listener.udp_services[svc_idx][relay_thread_index]) {
+        found = 1;
+        turn_udp_send_message_from(turn_params.listener.udp_services[svc_idx][relay_thread_index], mm.m.tc.nbh,
+                                   &mm.m.tc.destination, &mm.m.tc.origin);
       }
     }
 

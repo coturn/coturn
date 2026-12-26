@@ -248,6 +248,21 @@ if(OPENSSL_FOUND AND LIBEVENT_FOUND)
     target_link_directories(test_session_traffic PRIVATE ${LIBEVENT_LIBRARY_DIRS})
     target_link_libraries(test_session_traffic PRIVATE
         OpenSSL::SSL OpenSSL::Crypto ${LIBEVENT_LIBRARIES})
+
+    coturn_add_test(test_wildcard_udp_pktinfo
+        test_session_traffic_stubs.c
+        ../src/apps/relay/turn_dtls_half_open.c
+        ../src/apps/relay/turn_udp_pending.c)
+    target_include_directories(test_wildcard_udp_pktinfo PRIVATE
+        ../src/server ../src/apps/common ../src ../src/client
+        ${OPENSSL_INCLUDE_DIR} ${LIBEVENT_INCLUDE_DIRS})
+    target_compile_definitions(test_wildcard_udp_pktinfo PRIVATE
+        TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_PROMETHEUS
+        TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+        _FILE_OFFSET_BITS=64)
+    target_link_directories(test_wildcard_udp_pktinfo PRIVATE ${LIBEVENT_LIBRARY_DIRS})
+    target_link_libraries(test_wildcard_udp_pktinfo PRIVATE
+        OpenSSL::SSL OpenSSL::Crypto ${LIBEVENT_LIBRARIES})
 endif()
 
 # SQLite DB-driver interface test. Compiles the driver in isolation with a small

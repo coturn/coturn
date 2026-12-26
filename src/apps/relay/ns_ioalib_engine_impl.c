@@ -86,6 +86,25 @@
 #define MAX_ERRORS_IN_UDP_BATCH (1024)
 #define MAX_SOCKET_RECVMMSG_BATCH IOA_UDP_RECVMMSG_MAX_BATCH
 
+#if !defined(_MSC_VER) && defined(CMSG_SPACE)
+#if defined(IP_PKTINFO)
+#define TURN_UDP_SEND_IPV4_PKTINFO_CMSG_SZ CMSG_SPACE(sizeof(struct in_pktinfo))
+#elif defined(IP_SENDSRCADDR)
+#define TURN_UDP_SEND_IPV4_PKTINFO_CMSG_SZ CMSG_SPACE(sizeof(struct in_addr))
+#else
+#define TURN_UDP_SEND_IPV4_PKTINFO_CMSG_SZ 0
+#endif
+#if defined(IPV6_PKTINFO)
+#define TURN_UDP_SEND_IPV6_PKTINFO_CMSG_SZ CMSG_SPACE(sizeof(struct in6_pktinfo))
+#else
+#define TURN_UDP_SEND_IPV6_PKTINFO_CMSG_SZ 0
+#endif
+#define TURN_UDP_SEND_PKTINFO_CMSG_SZ                                                                                  \
+  ((TURN_UDP_SEND_IPV4_PKTINFO_CMSG_SZ > TURN_UDP_SEND_IPV6_PKTINFO_CMSG_SZ) ? TURN_UDP_SEND_IPV4_PKTINFO_CMSG_SZ      \
+                                                                             : TURN_UDP_SEND_IPV6_PKTINFO_CMSG_SZ)
+#define TURN_UDP_SEND_PKTINFO_CMSG_ALLOC_SZ ((TURN_UDP_SEND_PKTINFO_CMSG_SZ) > 0 ? (TURN_UDP_SEND_PKTINFO_CMSG_SZ) : 1)
+#endif
+
 #if defined(__linux__) && defined(CMSG_SPACE)
 #if defined(IP_RECVTTL) || defined(IP_TTL)
 #define SOCKET_RECVMMSG_IPV4_TTL_CMSG_SZ CMSG_SPACE(sizeof(int))
@@ -174,6 +193,9 @@ static int set_accept_cb(ioa_socket_handle s, accept_cb acb, void *arg);
 static void close_socket_net_data(ioa_socket_handle s);
 
 static void udp_sendmmsg_flush_before_socket_invalidation(ioa_socket_handle s);
+#if DTLS_SUPPORTED
+static void turn_bio_clear_pktinfo(BIO *bio);
+#endif
 
 #if defined(__linux__)
 static int ensure_engine_recvmmsg_state(ioa_engine_handle e);
@@ -404,7 +426,7 @@ static void free_blist_elem(ioa_engine_handle e, stun_buffer_list_elem *buf_elem
 }
 
 #if !defined(_MSC_VER) && defined(CMSG_SPACE)
-void ioa_parse_udp_recvmsg_cmsg(struct msghdr *msg, int *ttl, int *tos, uint32_t *errcode) {
+void ioa_parse_udp_recvmsg_cmsg(struct msghdr *msg, int *ttl, int *tos, ioa_addr *dst_addr, uint32_t *errcode) {
 
   recv_ttl_t recv_ttl = TTL_DEFAULT;
   recv_tos_t recv_tos = TOS_DEFAULT;
@@ -412,6 +434,9 @@ void ioa_parse_udp_recvmsg_cmsg(struct msghdr *msg, int *ttl, int *tos, uint32_t
 
   if (errcode) {
     *errcode = 0;
+  }
+  if (dst_addr) {
+    addr_set_any(dst_addr);
   }
 
   for (cmsgh = CMSG_FIRSTHDR(msg); cmsgh != NULL; cmsgh = CMSG_NXTHDR(msg, cmsgh)) {
@@ -431,6 +456,41 @@ void ioa_parse_udp_recvmsg_cmsg(struct msghdr *msg, int *ttl, int *tos, uint32_t
       case IP_RECVTOS:
       case IP_TOS:
         recv_tos = *((recv_tos_t *)CMSG_DATA(cmsgh));
+        break;
+#endif
+#if defined(IP_PKTINFO)
+      case IP_PKTINFO:
+        if (dst_addr && cmsgh->cmsg_len >= CMSG_LEN(sizeof(struct in_pktinfo))) {
+          struct in_pktinfo pktinfo = {0};
+          memcpy(&pktinfo, CMSG_DATA(cmsgh), sizeof(pktinfo));
+          /* Prefer IP header destination so VIP aliases work on BSD/macOS; fall back if non-unicast. */
+          ioa_addr cand = {0};
+          cand.s4.sin_family = AF_INET;
+#if defined(TURN_HAS_SIN_LEN)
+          cand.s4.sin_len = sizeof(struct sockaddr_in);
+#endif
+          cand.s4.sin_addr = pktinfo.ipi_addr;
+          if (ioa_addr_is_zero(&cand) || ioa_addr_is_multicast(&cand)) {
+            cand.s4.sin_addr = pktinfo.ipi_spec_dst;
+          }
+          if (!ioa_addr_is_zero(&cand) && !ioa_addr_is_multicast(&cand)) {
+            *dst_addr = cand;
+          }
+        }
+        break;
+#elif defined(IP_RECVDSTADDR)
+      case IP_RECVDSTADDR:
+        if (dst_addr && cmsgh->cmsg_len >= CMSG_LEN(sizeof(struct in_addr))) {
+          ioa_addr cand = {0};
+          cand.s4.sin_family = AF_INET;
+#if defined(TURN_HAS_SIN_LEN)
+          cand.s4.sin_len = sizeof(struct sockaddr_in);
+#endif
+          memcpy(&cand.s4.sin_addr, CMSG_DATA(cmsgh), sizeof(cand.s4.sin_addr));
+          if (!ioa_addr_is_zero(&cand) && !ioa_addr_is_multicast(&cand)) {
+            *dst_addr = cand;
+          }
+        }
         break;
 #endif
 #if defined(IP_RECVERR)
@@ -456,6 +516,26 @@ void ioa_parse_udp_recvmsg_cmsg(struct msghdr *msg, int *ttl, int *tos, uint32_t
       case IPV6_RECVTCLASS:
       case IPV6_TCLASS:
         recv_tos = *((recv_tos_t *)CMSG_DATA(cmsgh));
+        break;
+#endif
+#if defined(IPV6_PKTINFO)
+      case IPV6_PKTINFO:
+        if (dst_addr && cmsgh->cmsg_len >= CMSG_LEN(sizeof(struct in6_pktinfo))) {
+          struct in6_pktinfo pktinfo6 = {0};
+          memcpy(&pktinfo6, CMSG_DATA(cmsgh), sizeof(pktinfo6));
+          ioa_addr cand = {0};
+          cand.s6.sin6_family = AF_INET6;
+#if defined(SIN6_LEN)
+          cand.s6.sin6_len = sizeof(struct sockaddr_in6);
+#endif
+          cand.s6.sin6_addr = pktinfo6.ipi6_addr;
+          if (IN6_IS_ADDR_LINKLOCAL(&pktinfo6.ipi6_addr)) {
+            cand.s6.sin6_scope_id = pktinfo6.ipi6_ifindex;
+          }
+          if (!ioa_addr_is_zero(&cand) && !ioa_addr_is_multicast(&cand)) {
+            *dst_addr = cand;
+          }
+        }
         break;
 #endif
 #if defined(IPV6_RECVERR)
@@ -1230,12 +1310,52 @@ int set_socket_options_fd(evutil_socket_t fd, SOCKET_TYPE st, int family) {
   return 0;
 }
 
+static int turn_set_raw_socket_pktinfo_options(evutil_socket_t fd, int family) {
+  if (fd < 0) {
+    return 0;
+  }
+#if !defined(_MSC_VER) && defined(CMSG_SPACE)
+  const int on = 1;
+  int level = 0, opt = 0;
+  const char *name = NULL;
+  if (family == AF_INET6) {
+#if defined(IPV6_RECVPKTINFO)
+    level = IPPROTO_IPV6;
+    opt = IPV6_RECVPKTINFO;
+    name = "ipv6 recvpktinfo";
+#endif
+  } else if (family == AF_INET) {
+#if defined(IP_PKTINFO)
+    level = IPPROTO_IP;
+    opt = IP_PKTINFO;
+    name = "ip pktinfo";
+#elif defined(IP_RECVDSTADDR)
+    level = IPPROTO_IP;
+    opt = IP_RECVDSTADDR;
+    name = "ip recvdstaddr";
+#endif
+  }
+  if (name && setsockopt(fd, level, opt, (const void *)&on, sizeof(on)) < 0) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "cannot set %s: %s\n", name, strerror(errno));
+    return -1;
+  }
+#else
+  UNUSED_ARG(family);
+#endif
+  return 0;
+}
+
 int set_socket_options(ioa_socket_handle s) {
   if (!s || (s->parent_s)) {
     return 0;
   }
 
   set_socket_options_fd(s->fd, s->st, s->family);
+
+  /* Wildcard UDP listeners need packet destination metadata to reply from the request's destination IP. */
+  if (!is_stream_socket(s->st) && (s->sat == LISTENER_SOCKET) && s->bound && addr_any_no_port(&(s->local_addr))) {
+    turn_set_raw_socket_pktinfo_options(s->fd, s->family);
+  }
 
   s->default_ttl = get_raw_socket_ttl(s->fd, s->family);
   s->current_ttl = s->default_ttl;
@@ -2277,6 +2397,11 @@ ioa_socket_handle detach_ioa_socket(ioa_socket_handle s) {
       ret->fd = udp_fd;
       /* New fd: trust set_socket_options; do not copy a stale child TTL/TOS cache. */
       set_socket_options(ret);
+#if DTLS_SUPPORTED
+      if (ret->ssl) {
+        turn_bio_clear_pktinfo(SSL_get_wbio(ret->ssl));
+      }
+#endif
     } else {
       /* Same fd: keep the existing TTL/TOS cache. */
       ret->current_ttl = s->current_ttl;
@@ -2363,6 +2488,10 @@ ioa_addr *get_local_addr_from_ioa_socket(ioa_socket_handle s) {
   if (s && (s->magic == SOCKET_MAGIC) && !(s->done)) {
 
     if (s->parent_s) {
+      if (s->bound && !addr_any_no_port(&(s->local_addr)) && (addr_get_port(&(s->local_addr)) != 0)) {
+        s->local_addr_known = 1;
+        return &(s->local_addr);
+      }
       s = s->parent_s;
     }
 
@@ -2614,8 +2743,12 @@ static int socket_readerr(evutil_socket_t fd, ioa_addr *orig_addr) {
 }
 
 int udp_recvfrom(evutil_socket_t fd, ioa_addr *orig_addr, const ioa_addr *like_addr, char *buffer, int buf_size,
-                 int *ttl, int *tos, char *ecmsg, int flags, uint32_t *errcode) {
+                 int *ttl, int *tos, char *ecmsg, int flags, uint32_t *errcode, ioa_addr *dst_addr) {
   int len = 0;
+
+  if (dst_addr) {
+    addr_set_any(dst_addr);
+  }
 
   if (fd < 0 || !orig_addr || !like_addr || !buffer) {
     return -1;
@@ -2675,7 +2808,7 @@ try_again:
     // Linux
     const int eflags = MSG_ERRQUEUE | MSG_DONTWAIT;
     uint32_t errcode1 = 0;
-    udp_recvfrom(fd, orig_addr, like_addr, buffer, buf_size, ttl, tos, ecmsg, eflags, &errcode1);
+    udp_recvfrom(fd, orig_addr, like_addr, buffer, buf_size, ttl, tos, ecmsg, eflags, &errcode1, NULL);
     // try again...
     do {
       len = recvmsg(fd, &msg, flags);
@@ -2684,7 +2817,10 @@ try_again:
 #endif
 
   if (len >= 0) {
-    ioa_parse_udp_recvmsg_cmsg(&msg, &recv_ttl, &recv_tos, errcode);
+    ioa_parse_udp_recvmsg_cmsg(&msg, &recv_ttl, &recv_tos, dst_addr, errcode);
+    if (dst_addr && !addr_any_no_port(dst_addr)) {
+      addr_set_port(dst_addr, addr_get_port(like_addr));
+    }
   }
 
 #endif
@@ -2793,7 +2929,7 @@ static int socket_udp_read_batch_recvmmsg(ioa_socket_handle s, int *last_len) {
 
     buf_elems[i] = NULL;
 
-    ioa_parse_udp_recvmsg_cmsg(&(state->msgs[i].msg_hdr), &(state->ttls[i]), &(state->toss[i]), NULL);
+    ioa_parse_udp_recvmsg_cmsg(&(state->msgs[i].msg_hdr), &(state->ttls[i]), &(state->toss[i]), NULL, NULL);
     buf_elem->buf.len = (size_t)msg_len;
 
     if (!ioa_socket_check_bandwidth(s, (ioa_network_buffer_handle)buf_elem, 1)) {
@@ -3312,7 +3448,7 @@ try_start:
     }
 #endif
     ret = udp_recvfrom(s->fd, &remote_addr, &(s->local_addr), (char *)(buf_elem->buf.buf), UDP_STUN_BUFFER_SIZE, &ttl,
-                       &tos, s->e->cmsg, 0, NULL);
+                       &tos, s->e->cmsg, 0, NULL, NULL);
     len = ret;
     if (s->ssl && (len > 0)) { /* DTLS */
       send_ssl_backlog_buffers(s);
@@ -3812,7 +3948,9 @@ try_start:
                 if (fd >= 0) {
                   try_again = 0;
                   TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "DTLS Socket, tring to recover write operation...\n");
-                  socket_readerr(fd, &(s->local_addr));
+                  ioa_addr err_addr = {0};
+                  addr_cpy(&err_addr, &(s->local_addr));
+                  socket_readerr(fd, &err_addr);
                   goto try_start;
                 }
               }
@@ -3877,6 +4015,227 @@ int is_connreset(void) {
 
 int would_block(void) { return socket_ewouldblock(); }
 
+static const ioa_addr *turn_udp_send_src_addr(ioa_socket_handle s, const ioa_addr *explicit_src) {
+  if (!s) {
+    return NULL;
+  }
+  const ioa_socket_handle base_s = s->parent_s ? s->parent_s : s;
+  if (!addr_any_no_port(&(base_s->local_addr))) {
+    return NULL;
+  }
+  const ioa_addr *src = explicit_src;
+  if ((!src || addr_any_no_port(src)) && s->parent_s && s->bound && !addr_any_no_port(&(s->local_addr))) {
+    src = &(s->local_addr);
+  }
+  if (!src || addr_any_no_port(src) || (src->ss.sa_family != AF_INET && src->ss.sa_family != AF_INET6)) {
+    return NULL;
+  }
+  const int base_family = base_s->family ? base_s->family : base_s->local_addr.ss.sa_family;
+  return (base_family && src->ss.sa_family != base_family) ? NULL : src;
+}
+
+#if !defined(_MSC_VER) && defined(CMSG_SPACE)
+static size_t turn_fill_udp_pktinfo_cmsg(struct cmsghdr *cm, const ioa_addr *src_addr) {
+  if (!cm || !src_addr) {
+    return 0;
+  }
+  if (src_addr->ss.sa_family == AF_INET) {
+#if defined(IP_PKTINFO)
+    struct in_pktinfo pktinfo = {0};
+    /* Keep ipi_ifindex = 0 so the routing table selects the egress interface. */
+    pktinfo.ipi_spec_dst = src_addr->s4.sin_addr;
+    cm->cmsg_level = IPPROTO_IP;
+    cm->cmsg_type = IP_PKTINFO;
+    cm->cmsg_len = CMSG_LEN(sizeof(pktinfo));
+    memcpy(CMSG_DATA(cm), &pktinfo, sizeof(pktinfo));
+    return CMSG_SPACE(sizeof(pktinfo));
+#elif defined(IP_SENDSRCADDR)
+    struct in_addr saddr = src_addr->s4.sin_addr;
+    cm->cmsg_level = IPPROTO_IP;
+    cm->cmsg_type = IP_SENDSRCADDR;
+    cm->cmsg_len = CMSG_LEN(sizeof(saddr));
+    memcpy(CMSG_DATA(cm), &saddr, sizeof(saddr));
+    return CMSG_SPACE(sizeof(saddr));
+#endif
+  } else if (src_addr->ss.sa_family == AF_INET6) {
+#if defined(IPV6_PKTINFO)
+    struct in6_pktinfo pktinfo6 = {0};
+    pktinfo6.ipi6_addr = src_addr->s6.sin6_addr;
+    if (IN6_IS_ADDR_LINKLOCAL(&pktinfo6.ipi6_addr)) {
+      pktinfo6.ipi6_ifindex = src_addr->s6.sin6_scope_id;
+    }
+    cm->cmsg_level = IPPROTO_IPV6;
+    cm->cmsg_type = IPV6_PKTINFO;
+    cm->cmsg_len = CMSG_LEN(sizeof(pktinfo6));
+    memcpy(CMSG_DATA(cm), &pktinfo6, sizeof(pktinfo6));
+    return CMSG_SPACE(sizeof(pktinfo6));
+#endif
+  }
+  return 0;
+}
+
+static void turn_attach_udp_pktinfo_cmsg(struct msghdr *mh, void *buf, size_t buf_len, const ioa_addr *src_addr) {
+  memset(buf, 0, buf_len);
+  mh->msg_control = buf;
+  mh->msg_controllen = buf_len;
+  const size_t clen = turn_fill_udp_pktinfo_cmsg(CMSG_FIRSTHDR(mh), src_addr);
+  if (clen > 0) {
+    mh->msg_controllen = clen;
+  } else {
+    mh->msg_control = NULL;
+    mh->msg_controllen = 0;
+  }
+}
+
+static int turn_udp_sendmsg_pktinfo(evutil_socket_t fd, const ioa_addr *dest_addr, const ioa_addr *src_addr,
+                                    const char *buffer, int len) {
+  if (fd < 0 || !buffer || len < 0) {
+    return -1;
+  }
+  struct iovec iov = {.iov_base = (void *)(uintptr_t)buffer, .iov_len = (size_t)len};
+  union {
+    struct cmsghdr align;
+    char buf[TURN_UDP_SEND_PKTINFO_CMSG_ALLOC_SZ];
+  } cmsg_buf = {0};
+
+  ioa_addr dst_copy = {0};
+  struct msghdr mh = {.msg_iov = &iov, .msg_iovlen = 1};
+  if (dest_addr) {
+    addr_cpy(&dst_copy, dest_addr);
+    mh.msg_name = &dst_copy;
+    mh.msg_namelen = (socklen_t)get_ioa_addr_len(&dst_copy);
+  }
+  turn_attach_udp_pktinfo_cmsg(&mh, cmsg_buf.buf, sizeof(cmsg_buf.buf), src_addr);
+  return (int)sendmsg(fd, &mh, 0);
+}
+#endif
+
+#if DTLS_SUPPORTED
+#if !defined(_MSC_VER) && defined(CMSG_SPACE)
+static BIO_METHOD *turn_pktinfo_bio_method = NULL;
+static pthread_once_t turn_pktinfo_bio_once = PTHREAD_ONCE_INIT;
+
+static int turn_pktinfo_bio_create(BIO *b) {
+  BIO_set_init(b, 1);
+  BIO_set_data(b, NULL);
+  return 1;
+}
+
+static int turn_pktinfo_bio_destroy(BIO *b) {
+  if (!b) {
+    return 0;
+  }
+  free(BIO_get_data(b));
+  BIO_set_data(b, NULL);
+  return 1;
+}
+
+static int turn_pktinfo_bio_read(BIO *b, char *out, int outl) {
+  BIO *next = b ? BIO_next(b) : NULL;
+  if (!next) {
+    return -1;
+  }
+  const int rc = BIO_read(next, out, outl);
+  BIO_clear_retry_flags(b);
+  BIO_copy_next_retry(b);
+  return rc;
+}
+
+static int turn_pktinfo_bio_write(BIO *b, const char *in, int inl) {
+  if (!b || !in || inl <= 0) {
+    return 0;
+  }
+  BIO *next = BIO_next(b);
+  if (!next) {
+    return -1;
+  }
+  const ioa_addr *src = (const ioa_addr *)BIO_get_data(b);
+  ioa_addr peer = {0};
+  if (src && !addr_any_no_port(src)) {
+    const evutil_socket_t fd = (evutil_socket_t)BIO_get_fd(next, NULL);
+    if (fd < 0) {
+      return -1;
+    }
+    if (BIO_dgram_get_peer(next, &peer) > 0) {
+      int rc = 0;
+      do {
+        errno = 0;
+        rc = turn_udp_sendmsg_pktinfo(fd, &peer, src, in, inl);
+      } while (rc < 0 && socket_eintr());
+      BIO_clear_retry_flags(b);
+      if (rc <= 0 && BIO_sock_should_retry(rc)) {
+        BIO_set_retry_write(b);
+      }
+      return rc;
+    }
+  }
+  const int rc = BIO_write(next, in, inl);
+  BIO_clear_retry_flags(b);
+  BIO_copy_next_retry(b);
+  return rc;
+}
+
+static long turn_pktinfo_bio_ctrl(BIO *b, int cmd, long num, void *ptr) {
+  if (!b) {
+    return 0;
+  }
+  if (cmd == BIO_CTRL_PUSH || cmd == BIO_CTRL_POP) {
+    return 1;
+  }
+  BIO *next = BIO_next(b);
+  return next ? BIO_ctrl(next, cmd, num, ptr) : 0;
+}
+
+static void init_turn_pktinfo_bio_method(void) {
+  BIO_METHOD *m = BIO_meth_new(BIO_TYPE_FILTER, "turn_pktinfo");
+  if (!m) {
+    return;
+  }
+  BIO_meth_set_read(m, turn_pktinfo_bio_read);
+  BIO_meth_set_write(m, turn_pktinfo_bio_write);
+  BIO_meth_set_ctrl(m, turn_pktinfo_bio_ctrl);
+  BIO_meth_set_create(m, turn_pktinfo_bio_create);
+  BIO_meth_set_destroy(m, turn_pktinfo_bio_destroy);
+  turn_pktinfo_bio_method = m;
+}
+#endif
+
+BIO *turn_bio_new_dgram_pktinfo(evutil_socket_t fd, const ioa_addr *src_addr) {
+  BIO *dgram = BIO_new_dgram(fd, BIO_NOCLOSE);
+  if (!dgram) {
+    return NULL;
+  }
+#if !defined(_MSC_VER) && defined(CMSG_SPACE)
+  if (src_addr && !addr_any_no_port(src_addr)) {
+    pthread_once(&turn_pktinfo_bio_once, init_turn_pktinfo_bio_method);
+    BIO *filter = turn_pktinfo_bio_method ? BIO_new(turn_pktinfo_bio_method) : NULL;
+    if (filter) {
+      ioa_addr *pinned = (ioa_addr *)turn_malloc(sizeof(ioa_addr));
+      addr_cpy(pinned, src_addr);
+      BIO_set_data(filter, pinned);
+      BIO_push(filter, dgram);
+      return filter;
+    }
+  }
+#else
+  UNUSED_ARG(src_addr);
+#endif
+  return dgram;
+}
+
+static void turn_bio_clear_pktinfo(BIO *bio) {
+#if !defined(_MSC_VER) && defined(CMSG_SPACE)
+  if (bio && turn_pktinfo_bio_method && BIO_method_type(bio) == BIO_TYPE_FILTER && BIO_method_name(bio) &&
+      strcmp(BIO_method_name(bio), "turn_pktinfo") == 0) {
+    free(BIO_get_data(bio));
+    BIO_set_data(bio, NULL);
+  }
+#else
+  UNUSED_ARG(bio);
+#endif
+}
+#endif
+
 #if defined(__linux__)
 typedef struct udp_sendmmsg_batch_entry {
   ioa_socket_handle s;
@@ -3884,9 +4243,17 @@ typedef struct udp_sendmmsg_batch_entry {
   evutil_socket_t fd;
   ioa_addr dest_addr;
   int has_dest_addr;
+  ioa_addr src_addr;
+  int has_src_addr;
   ioa_network_buffer_handle nbh;
   int len;
   struct iovec iov;
+#if !defined(_MSC_VER) && defined(CMSG_SPACE)
+  union {
+    struct cmsghdr align;
+    char buf[TURN_UDP_SEND_PKTINFO_CMSG_ALLOC_SZ];
+  } cmsg_buf;
+#endif
 } udp_sendmmsg_batch_entry;
 
 typedef struct udp_sendmmsg_batch_state {
@@ -3943,7 +4310,7 @@ static int udp_gso_attempt_flush(void) {
 
   union {
     struct cmsghdr align;
-    char buf[CMSG_SPACE(sizeof(uint16_t))];
+    char buf[CMSG_SPACE(sizeof(uint16_t)) + TURN_UDP_SEND_PKTINFO_CMSG_SZ];
   } cmsg_buf = {0};
 
   struct msghdr mh = {0};
@@ -3956,12 +4323,25 @@ static int udp_gso_attempt_flush(void) {
   mh.msg_control = cmsg_buf.buf;
   mh.msg_controllen = sizeof(cmsg_buf.buf);
 
+  size_t total_clen = 0;
   struct cmsghdr *cm = CMSG_FIRSTHDR(&mh);
+  if (state->entries[0].has_src_addr) {
+    const size_t pklen = turn_fill_udp_pktinfo_cmsg(cm, &(state->entries[0].src_addr));
+    if (pklen > 0) {
+      total_clen += pklen;
+      cm = CMSG_NXTHDR(&mh, cm);
+    }
+  }
+  if (!cm) {
+    return 0;
+  }
   cm->cmsg_level = SOL_UDP;
   cm->cmsg_type = UDP_SEGMENT;
   cm->cmsg_len = CMSG_LEN(sizeof(uint16_t));
   uint16_t seg = state->gso_size;
   memcpy(CMSG_DATA(cm), &seg, sizeof(seg));
+  total_clen += CMSG_SPACE(sizeof(uint16_t));
+  mh.msg_controllen = total_clen;
 
   ssize_t rc = 0;
   do {
@@ -3998,8 +4378,9 @@ static int udp_sendmmsg_flush(void) {
   if (sent < state->count && (state->count - sent) < MIN_SENDMMSG_BATCH) {
     for (unsigned int i = sent; i < state->count; ++i) {
       udp_sendmmsg_batch_entry *entry = &(state->entries[i]);
-      udp_send(entry->s, entry->has_dest_addr ? &(entry->dest_addr) : NULL,
-               (const char *)ioa_network_buffer_data(entry->nbh), entry->len);
+      turn_udp_send_from(entry->s, entry->has_dest_addr ? &(entry->dest_addr) : NULL,
+                         entry->has_src_addr ? &(entry->src_addr) : NULL,
+                         (const char *)ioa_network_buffer_data(entry->nbh), entry->len);
     }
 
     sent = state->count;
@@ -4023,8 +4404,9 @@ static int udp_sendmmsg_flush(void) {
 
   for (unsigned int i = sent; i < state->count; ++i) {
     udp_sendmmsg_batch_entry *entry = &(state->entries[i]);
-    udp_send(entry->s, entry->has_dest_addr ? &(entry->dest_addr) : NULL,
-             (const char *)ioa_network_buffer_data(entry->nbh), entry->len);
+    turn_udp_send_from(entry->s, entry->has_dest_addr ? &(entry->dest_addr) : NULL,
+                       entry->has_src_addr ? &(entry->src_addr) : NULL,
+                       (const char *)ioa_network_buffer_data(entry->nbh), entry->len);
   }
 
   for (unsigned int i = 0; i < state->count; ++i) {
@@ -4098,11 +4480,16 @@ static int udp_sendmmsg_enqueue(ioa_socket_handle s, const ioa_addr *dest_addr, 
   if (entry->has_dest_addr) {
     addr_cpy(&(entry->dest_addr), dest_addr);
   }
+  const ioa_addr *src_addr = turn_udp_send_src_addr(s, NULL);
+  entry->has_src_addr = src_addr != NULL;
+  if (entry->has_src_addr) {
+    addr_cpy(&(entry->src_addr), src_addr);
+  }
   entry->iov.iov_base = ioa_network_buffer_data(nbh);
   entry->iov.iov_len = (size_t)entry->len;
 
-  /* Fill the packed mmsghdr slot for this entry. msg_name/msg_iov point at the
-   * entry's own stable storage, which lives until the batch is flushed. */
+  /* Fill the packed mmsghdr slot for this entry. msg_name/msg_iov/msg_control
+   * point at the entry's own stable storage, which lives until flush. */
   struct mmsghdr *mh = &(state->msgs[state->count]);
   memset(mh, 0, sizeof(*mh));
   if (entry->has_dest_addr) {
@@ -4111,19 +4498,31 @@ static int udp_sendmmsg_enqueue(ioa_socket_handle s, const ioa_addr *dest_addr, 
   }
   mh->msg_hdr.msg_iov = &(entry->iov);
   mh->msg_hdr.msg_iovlen = 1;
+#if !defined(_MSC_VER) && defined(CMSG_SPACE)
+  if (entry->has_src_addr) {
+    turn_attach_udp_pktinfo_cmsg(&(mh->msg_hdr), entry->cmsg_buf.buf, sizeof(entry->cmsg_buf.buf), &(entry->src_addr));
+  }
+#endif
 
-  /* Maintain GSO eligibility: same dest, same size, fits one segment. */
+  /* Maintain GSO eligibility: same dest, same src, same size, fits one segment. */
   if (state->gso_eligible) {
     if (entry->len <= 0 || entry->len > MAX_UDP_GSO_DGRAM_SIZE) {
       state->gso_eligible = 0;
     } else if (state->count == 0) {
-      /* First entry — lock in the segment size and dest. */
+      /* First entry — lock in the segment size, dest, and src. */
       state->gso_size = (uint16_t)entry->len;
     } else if ((uint16_t)entry->len != state->gso_size) {
       state->gso_eligible = 0;
     } else if (state->entries[0].has_dest_addr != entry->has_dest_addr) {
       state->gso_eligible = 0;
     } else if (entry->has_dest_addr && !addr_eq(&(entry->dest_addr), &(state->entries[0].dest_addr))) {
+      state->gso_eligible = 0;
+    } else if (state->entries[0].has_src_addr != entry->has_src_addr) {
+      state->gso_eligible = 0;
+    } else if (entry->has_src_addr &&
+               (!addr_eq_no_port(&(entry->src_addr), &(state->entries[0].src_addr)) ||
+                (entry->src_addr.ss.sa_family == AF_INET6 &&
+                 entry->src_addr.s6.sin6_scope_id != state->entries[0].src_addr.s6.sin6_scope_id))) {
       state->gso_eligible = 0;
     }
   }
@@ -4244,7 +4643,26 @@ static void turn_udp_eperm_drop(void) {
                 (unsigned long)dropped);
 }
 
-int udp_send(ioa_socket_handle s, const ioa_addr *dest_addr, const char *buffer, int len) {
+static int turn_udp_send_once(evutil_socket_t fd, const ioa_addr *dest_addr, const ioa_addr *src_addr,
+                              const char *buffer, int len) {
+#if !defined(_MSC_VER) && defined(CMSG_SPACE)
+  if (src_addr) {
+    return turn_udp_sendmsg_pktinfo(fd, dest_addr, src_addr, buffer, len);
+  }
+#else
+  UNUSED_ARG(src_addr);
+#endif
+
+  if (dest_addr) {
+    const int slen = get_ioa_addr_len(dest_addr);
+    return (int)sendto(fd, buffer, len, 0, (const struct sockaddr *)dest_addr, (socklen_t)slen);
+  }
+
+  return (int)send(fd, buffer, len, 0);
+}
+
+int turn_udp_send_from(ioa_socket_handle s, const ioa_addr *dest_addr, const ioa_addr *explicit_src_addr,
+                       const char *buffer, int len) {
   int rc = 0;
   evutil_socket_t fd = -1;
 
@@ -4259,6 +4677,7 @@ int udp_send(ioa_socket_handle s, const ioa_addr *dest_addr, const char *buffer,
   }
 
   if (fd >= 0) {
+    const ioa_addr *src_addr = turn_udp_send_src_addr(s, explicit_src_addr);
 
     int try_again = 1;
 
@@ -4272,19 +4691,9 @@ int udp_send(ioa_socket_handle s, const ioa_addr *dest_addr, const char *buffer,
 
     cycle = 0;
 
-    if (dest_addr) {
-
-      const int slen = get_ioa_addr_len(dest_addr);
-
-      do {
-        rc = sendto(fd, buffer, len, 0, (const struct sockaddr *)dest_addr, (socklen_t)slen);
-      } while (((rc < 0) && socket_eintr()) || ((rc < 0) && is_connreset() && (++cycle < TRIAL_EFFORTS_TO_SEND)));
-
-    } else {
-      do {
-        rc = send(fd, buffer, len, 0);
-      } while (((rc < 0) && socket_eintr()) || ((rc < 0) && is_connreset() && (++cycle < TRIAL_EFFORTS_TO_SEND)));
-    }
+    do {
+      rc = turn_udp_send_once(fd, dest_addr, src_addr, buffer, len);
+    } while (((rc < 0) && socket_eintr()) || ((rc < 0) && is_connreset() && (++cycle < TRIAL_EFFORTS_TO_SEND)));
 
     if (rc < 0) {
       if (socket_enobufs() || socket_eagain()) {
@@ -4298,7 +4707,9 @@ int udp_send(ioa_socket_handle s, const ioa_addr *dest_addr, const char *buffer,
         if (try_again) {
           try_again = 0;
           TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "UDP Socket, tring to recover write operation...\n");
-          socket_readerr(fd, &(s->local_addr));
+          ioa_addr err_addr = {0};
+          addr_cpy(&err_addr, &(s->local_addr));
+          socket_readerr(fd, &err_addr);
           goto try_start;
         }
         // Lost packet - sent to nowhere... fine.
@@ -4308,6 +4719,10 @@ int udp_send(ioa_socket_handle s, const ioa_addr *dest_addr, const char *buffer,
   }
 
   return rc;
+}
+
+int udp_send(ioa_socket_handle s, const ioa_addr *dest_addr, const char *buffer, int len) {
+  return turn_udp_send_from(s, dest_addr, NULL, buffer, len);
 }
 
 int send_data_from_ioa_socket_nbh(ioa_socket_handle s, ioa_addr *dest_addr, ioa_network_buffer_handle nbh, int ttl,
