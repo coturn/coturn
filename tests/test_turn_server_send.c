@@ -1281,6 +1281,38 @@ static void test_draining_skips_quota(void) {
   TEST_ASSERT_EQUAL_INT(0, charges);
 }
 
+static void check_even_port_policy(bool disabled, int r_bit) {
+  begin_quota_allocate();
+  server.no_even_port = disabled;
+  if (r_bit >= 0) {
+    const uint8_t value = r_bit ? 0x80 : 0;
+    TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_EVEN_PORT, &value, 1));
+  }
+
+  if (disabled && r_bit >= 0) {
+    expect_allocate_error(508);
+    TEST_ASSERT_EQUAL_INT(0, charges);
+    TEST_ASSERT_EQUAL_INT(0, releases);
+    TEST_ASSERT_EQUAL_INT(0, bandwidth_requests);
+  } else {
+    deny_bandwidth = true;
+    expect_allocate_error(486);
+    TEST_ASSERT_EQUAL_INT(1, charges);
+    TEST_ASSERT_EQUAL_INT(1, releases);
+  }
+  TEST_ASSERT_FALSE(ss.quota.charged);
+}
+
+static void test_no_even_port_rejects_r0_without_quota(void) { check_even_port_policy(true, 0); }
+
+static void test_no_even_port_rejects_r1_without_quota(void) { check_even_port_policy(true, 1); }
+
+static void test_default_allows_even_port_r0(void) { check_even_port_policy(false, 0); }
+
+static void test_default_allows_even_port_r1(void) { check_even_port_policy(false, 1); }
+
+static void test_no_even_port_allows_allocate_without_even_port(void) { check_even_port_policy(true, -1); }
+
 static void test_bandwidth_failure_returns_quota(void) {
   begin_quota_allocate();
   deny_bandwidth = true;
@@ -2676,6 +2708,11 @@ int main(void) {
   RUN_TEST(test_allocate_charges_first_of_duplicate_usernames);
   RUN_TEST(test_quota_tracks_original_identity);
   RUN_TEST(test_draining_skips_quota);
+  RUN_TEST(test_no_even_port_rejects_r0_without_quota);
+  RUN_TEST(test_no_even_port_rejects_r1_without_quota);
+  RUN_TEST(test_default_allows_even_port_r0);
+  RUN_TEST(test_default_allows_even_port_r1);
+  RUN_TEST(test_no_even_port_allows_allocate_without_even_port);
   RUN_TEST(test_bandwidth_failure_returns_quota);
   RUN_TEST(test_relay_failure_returns_new_reservations);
   RUN_TEST(test_relay_failure_preserves_existing_reservations);
