@@ -1577,15 +1577,12 @@ start_udp_cycle:
     ioa_addr orig_addr = {0};
     int ttl = 0;
     int tos = 0;
-    socklen_t slen = server->slen0;
     udp_recvfrom(fd, &orig_addr, &(server->addr), buffer, (int)sizeof(buffer), &ttl, &tos, server->e->cmsg, eflags,
                  &errcode, NULL);
-    addr_set_any(&dst_addr);
     // try again...
-    do {
-      bsize = recvfrom(fd, ioa_network_buffer_data(elem), ioa_network_buffer_get_capacity_udp(), flags,
-                       (struct sockaddr *)&(server->sm.m.sm.nd.src_addr), &slen);
-    } while (bsize < 0 && socket_eintr());
+    bsize = udp_recvfrom(fd, &(server->sm.m.sm.nd.src_addr), &(server->addr), (char *)ioa_network_buffer_data(elem),
+                         (int)ioa_network_buffer_get_capacity_udp(), &(server->sm.m.sm.nd.recv_ttl),
+                         &(server->sm.m.sm.nd.recv_tos), server->e->cmsg, flags, NULL, &dst_addr);
 
     conn_reset = is_connreset();
     to_block = would_block();

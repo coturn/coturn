@@ -2399,7 +2399,12 @@ ioa_socket_handle detach_ioa_socket(ioa_socket_handle s) {
       set_socket_options(ret);
 #if DTLS_SUPPORTED
       if (ret->ssl) {
-        turn_bio_clear_pktinfo(SSL_get_wbio(ret->ssl));
+        BIO *wbio = SSL_get_wbio(ret->ssl);
+        if (wbio) {
+          BIO_set_fd(wbio, ret->fd, BIO_NOCLOSE);
+          BIO_ctrl(wbio, BIO_CTRL_DGRAM_SET_CONNECTED, 0, &(ret->remote_addr));
+          turn_bio_clear_pktinfo(wbio);
+        }
       }
 #endif
     } else {
@@ -4225,7 +4230,7 @@ BIO *turn_bio_new_dgram_pktinfo(evutil_socket_t fd, const ioa_addr *src_addr) {
 
 static void turn_bio_clear_pktinfo(BIO *bio) {
 #if !defined(_MSC_VER) && defined(CMSG_SPACE)
-  if (bio && turn_pktinfo_bio_method && BIO_method_type(bio) == BIO_TYPE_FILTER && BIO_method_name(bio) &&
+  if (bio && BIO_method_type(bio) == BIO_TYPE_FILTER && BIO_method_name(bio) &&
       strcmp(BIO_method_name(bio), "turn_pktinfo") == 0) {
     free(BIO_get_data(bio));
     BIO_set_data(bio, NULL);

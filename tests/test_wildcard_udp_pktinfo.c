@@ -47,6 +47,23 @@ static ioa_addr mkaddr(const char *ip, uint16_t port) {
   return a;
 }
 
+static bool has_pktinfo_support(int family) {
+#if !defined(_MSC_VER) && defined(CMSG_SPACE)
+#if defined(IP_PKTINFO) || defined(IP_RECVDSTADDR)
+  if (family == AF_INET) {
+    return true;
+  }
+#endif
+#if defined(IPV6_RECVPKTINFO) && defined(IPV6_PKTINFO)
+  if (family == AF_INET6) {
+    return true;
+  }
+#endif
+#endif
+  (void)family;
+  return false;
+}
+
 static bool can_bind_v4(const char *ip) {
   evutil_socket_t fd = socket(AF_INET, SOCK_DGRAM, 0);
   if (fd < 0) {
@@ -156,6 +173,9 @@ static void test_src_selection_and_cmsg_parse(void) {
 }
 
 static void test_wildcard_ipv4_batch_detach_and_dtls(void) {
+  if (!has_pktinfo_support(AF_INET)) {
+    TEST_IGNORE_MESSAGE("IPv4 packet-info support not compiled in");
+  }
   if (!can_bind_v4("127.0.0.2") || !can_bind_v4("127.0.0.3")) {
     TEST_IGNORE_MESSAGE("127.0.0.2/127.0.0.3 not bindable");
   }
@@ -229,7 +249,7 @@ static void test_wildcard_ipv4_batch_detach_and_dtls(void) {
   TEST_ASSERT_TRUE(dd && !addr_get_from_sock(dd->fd, &dloc) && addr_eq(&dloc, &vip2) &&
                    !BIO_get_data(SSL_get_wbio(dd->ssl)));
   TEST_ASSERT_EQUAL_INT(2, BIO_write(SSL_get_wbio(dd->ssl), "fb", 2));
-  assert_recv(cfd, "fb", 2, NULL);
+  assert_recv(cfd, "fb", 2, &vip2);
   close_ioa_socket(dd);
   close_ioa_socket(dc);
   SSL_CTX_free(ctx);
@@ -239,6 +259,9 @@ static void test_wildcard_ipv4_batch_detach_and_dtls(void) {
 }
 
 static void test_wildcard_ipv6_dualstack(void) {
+  if (!has_pktinfo_support(AF_INET6)) {
+    TEST_IGNORE_MESSAGE("IPv6 packet-info support not compiled in");
+  }
   if (!can_bind_v4("127.0.0.2")) {
     TEST_IGNORE_MESSAGE("127.0.0.2 not bindable");
   }
