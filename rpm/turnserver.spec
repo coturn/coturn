@@ -1,3 +1,6 @@
+# The example probes are optional; do not make the server depend on Python.
+%global __requires_exclude_from ^%{_datadir}/%{name}/scripts/.*\\.py$
+
 Name:		turnserver
 Version:	4.5.2
 Release:	0%{dist}
@@ -101,7 +104,7 @@ This package contains the TURN client development headers.
 
 %build
 PREFIX=%{_prefix} CONFDIR=%{_sysconfdir}/%{name} EXAMPLESDIR=%{_datadir}/%{name} \
-	MANPREFIX=%{_datadir} LIBDIR=%{_libdir} ./configure
+	MANPREFIX=%{_datadir} LIBDIR=%{_libdir} LOCALSTATEDIR=%{_localstatedir} ./configure
 make
 
 %install
@@ -124,6 +127,8 @@ sed -i -e "s/#pidfile/pidfile/g" \
 mkdir -p $RPM_BUILD_ROOT/%{_unitdir}
 install -m755 rpm/turnserver.service.fc \
 		$RPM_BUILD_ROOT/%{_unitdir}/turnserver.service
+sed -i -e "s:/usr/bin/turnserver:%{_bindir}/turnserver:" \
+    $RPM_BUILD_ROOT/%{_unitdir}/turnserver.service
 %endif
 mv $RPM_BUILD_ROOT/%{_sysconfdir}/%{name}/turnserver.conf.default $RPM_BUILD_ROOT/%{_sysconfdir}/%{name}/turnserver.conf
 %{__install} -Dpm 0644 rpm/turnserver-tmpfiles.conf %{buildroot}%{_tmpfilesdir}/turnserver.conf
@@ -165,9 +170,9 @@ fi
 %{_bindir}/turnserver
 %{_bindir}/turnadmin
 %attr(0640,turnserver,turnserver) %{_localstatedir}/db/turndb
-%{_mandir}/man1/coturn.1.gz
-%{_mandir}/man1/turnserver.1.gz
-%{_mandir}/man1/turnadmin.1.gz
+%{_mandir}/man1/coturn.1*
+%{_mandir}/man1/turnserver.1*
+%{_mandir}/man1/turnadmin.1*
 %dir %attr(-,turnserver,turnserver) %{_sysconfdir}/%{name}
 %config(noreplace) %attr(0644,turnserver,turnserver) %{_sysconfdir}/%{name}/turnserver.conf
 %dir %attr(0750,turnserver,turnserver) %{_localstatedir}/run/turnserver
@@ -184,10 +189,6 @@ fi
 %{_docdir}/%{name}/postinstall.txt
 %{_docdir}/%{name}/README.turnadmin
 %{_docdir}/%{name}/README.turnserver
-%{_docdir}/%{name}/schema.sql
-%{_docdir}/%{name}/schema.mongo.sh
-%{_docdir}/%{name}/schema.stats.redis
-%{_docdir}/%{name}/schema.userdb.redis
 %dir %{_datadir}/%{name}
 %{_datadir}/%{name}/schema.sql
 %{_datadir}/%{name}/schema.mongo.sh
@@ -202,63 +203,7 @@ fi
 %{_datadir}/%{name}/etc/turn_server_cert.pem
 %{_datadir}/%{name}/etc/turn_server_pkey.pem
 %{_datadir}/%{name}/etc/turnserver.conf
-%dir %{_datadir}/%{name}/scripts
-%{_datadir}/%{name}/scripts/peer.sh
-%{_datadir}/%{name}/scripts/oauth.sh
-%{_datadir}/%{name}/scripts/readme.txt
-%{_datadir}/%{name}/scripts/pack.sh
-%dir %{_datadir}/%{name}/scripts/basic
-%{_datadir}/%{name}/scripts/basic/dos_attack.sh
-%{_datadir}/%{name}/scripts/basic/relay.sh
-%{_datadir}/%{name}/scripts/basic/tcp_client.sh
-%{_datadir}/%{name}/scripts/basic/tcp_client_c2c_tcp_relay.sh
-%{_datadir}/%{name}/scripts/basic/udp_c2c_client.sh
-%{_datadir}/%{name}/scripts/basic/udp_client.sh
-%dir %{_datadir}/%{name}/scripts/loadbalance
-%{_datadir}/%{name}/scripts/loadbalance/master_relay.sh
-%{_datadir}/%{name}/scripts/loadbalance/slave_relay_1.sh
-%{_datadir}/%{name}/scripts/loadbalance/slave_relay_2.sh
-%{_datadir}/%{name}/scripts/loadbalance/tcp_c2c_tcp_relay.sh
-%{_datadir}/%{name}/scripts/loadbalance/udp_c2c.sh
-%dir %{_datadir}/%{name}/scripts/longtermsecure
-%{_datadir}/%{name}/scripts/longtermsecure/secure_dos_attack.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_dtls_client.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_dtls_client_cert.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_tls_client_cert.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_relay.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_relay_cert.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_tcp_client.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_tcp_client_c2c_tcp_relay.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_tls_client.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_tls_client_c2c_tcp_relay.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_udp_c2c.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_udp_client.sh
-%{_datadir}/%{name}/scripts/longtermsecure/secure_sctp_client.sh
-%dir %{_datadir}/%{name}/scripts/longtermsecuredb
-%{_datadir}/%{name}/scripts/longtermsecuredb/secure_relay_with_db_mysql.sh
-%{_datadir}/%{name}/scripts/longtermsecuredb/secure_relay_with_db_mysql_ssl.sh
-%{_datadir}/%{name}/scripts/longtermsecuredb/secure_relay_with_db_mongo.sh
-%{_datadir}/%{name}/scripts/longtermsecuredb/secure_relay_with_db_psql.sh
-%{_datadir}/%{name}/scripts/longtermsecuredb/secure_relay_with_db_redis.sh
-%{_datadir}/%{name}/scripts/longtermsecuredb/secure_relay_with_db_sqlite.sh
-%dir %{_datadir}/%{name}/scripts/restapi
-%{_datadir}/%{name}/scripts/restapi/secure_relay_secret.sh
-%{_datadir}/%{name}/scripts/restapi/secure_relay_secret_with_db_mysql.sh
-%{_datadir}/%{name}/scripts/restapi/secure_relay_secret_with_db_psql.sh
-%{_datadir}/%{name}/scripts/restapi/secure_relay_secret_with_db_redis.sh
-%{_datadir}/%{name}/scripts/restapi/secure_relay_secret_with_db_mongo.sh
-%{_datadir}/%{name}/scripts/restapi/secure_relay_secret_with_db_sqlite.sh
-%{_datadir}/%{name}/scripts/restapi/secure_udp_client_with_secret.sh
-%{_datadir}/%{name}/scripts/restapi/shared_secret_maintainer.pl
-%dir %{_datadir}/%{name}/scripts/selfloadbalance
-%{_datadir}/%{name}/scripts/selfloadbalance/secure_dos_attack.sh
-%{_datadir}/%{name}/scripts/selfloadbalance/secure_relay.sh
-%dir %{_datadir}/%{name}/scripts/mobile
-%{_datadir}/%{name}/scripts/mobile/mobile_relay.sh
-%{_datadir}/%{name}/scripts/mobile/mobile_dtls_client.sh
-%{_datadir}/%{name}/scripts/mobile/mobile_tcp_client.sh
-%{_datadir}/%{name}/scripts/mobile/mobile_tls_client_c2c_tcp_relay.sh
-%{_datadir}/%{name}/scripts/mobile/mobile_udp_client.sh
+%{_datadir}/%{name}/scripts
 
 %files 		utils
 %defattr(-,root,root)
@@ -267,12 +212,12 @@ fi
 %{_bindir}/turnutils_uclient
 %{_bindir}/turnutils_oauth
 %{_bindir}/turnutils_natdiscovery
-%{_mandir}/man1/turnutils.1.gz
-%{_mandir}/man1/turnutils_peer.1.gz
-%{_mandir}/man1/turnutils_stunclient.1.gz
-%{_mandir}/man1/turnutils_uclient.1.gz
-%{_mandir}/man1/turnutils_oauth.1.gz
-%{_mandir}/man1/turnutils_natdiscovery.1.gz
+%{_mandir}/man1/turnutils.1*
+%{_mandir}/man1/turnutils_peer.1*
+%{_mandir}/man1/turnutils_stunclient.1*
+%{_mandir}/man1/turnutils_uclient.1*
+%{_mandir}/man1/turnutils_oauth.1*
+%{_mandir}/man1/turnutils_natdiscovery.1*
 %dir %{_docdir}/%{name}
 %{_docdir}/%{name}/LICENSE
 %{_docdir}/%{name}/README.turnutils
