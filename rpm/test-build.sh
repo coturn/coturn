@@ -13,7 +13,8 @@ trap 'rm -rf "$work"' EXIT
 spec=rpm/turnserver.spec
 version=$(rpmspec -q --srpm --qf '%{VERSION}' "$spec")
 mkdir "$work/SOURCES"
-git ls-files -z | tar --null -T - --transform="flags=r;s,^,turnserver-$version/," \
+# The Actions runner owns the checkout while the RPM container runs as root.
+git -c safe.directory="$PWD" ls-files -z | tar --null -T - --transform="flags=r;s,^,turnserver-$version/," \
   -czf "$work/SOURCES/$version.tar.gz"
 rpmbuild -bb --define "_topdir $work" "${options[@]}" "$spec"
 
