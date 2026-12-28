@@ -31,4 +31,9 @@ getent group turnserver
 test "$(stat -c '%U:%G' /var/db/turndb)" = turnserver:turnserver
 test -f "$prefix/share/turnserver/scripts/relay_ttl_probe.py"
 grep -F "ExecStart=$prefix/bin/turnserver " /usr/lib/systemd/system/turnserver.service
-grep -aFq /var/db/turndb "$prefix/bin/turnserver"
+
+# The startup banner reports the compiled default even when help lists several paths.
+timeout -k 5s 3s "$prefix/bin/turnserver" -n --no-tls --no-cli --relay-threads=1 \
+  --listening-ip=127.0.0.1 --relay-ip=127.0.0.1 --pidfile="$work/turnserver.pid" \
+  --log-file=stdout > "$work/server.log" 2>&1 || test "$?" -eq 124
+grep -E 'SQLite supported, default database location is /var/db/turndb$' "$work/server.log"
