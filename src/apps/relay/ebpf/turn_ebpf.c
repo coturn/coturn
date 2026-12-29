@@ -23,7 +23,7 @@ static void turn_filter_cleanup(void) {
   while (turn_stats.attached_sockets) {
     int fd = turn_listeners[--turn_stats.attached_sockets];
     if (setsockopt(fd, SOL_SOCKET, SO_DETACH_BPF, &unused, sizeof(unused)) < 0) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "eBPF: cannot detach listener filter: %s\n", strerror(errno));
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "eBPF: rollback failed at SO_DETACH_BPF: %s. Exiting\n", strerror(errno));
       exit(1);
     }
   }
@@ -37,8 +37,8 @@ static void turn_filter_cleanup(void) {
 }
 
 static void turn_filter_failure(const char *operation, int error) {
-  TURN_LOG_FUNC(turn_params.ebpf_required ? TURN_LOG_LEVEL_ERROR : TURN_LOG_LEVEL_WARNING, "eBPF: %s failed: %s. %s\n",
-                operation, strerror(error),
+  TURN_LOG_FUNC(turn_params.ebpf_required ? TURN_LOG_LEVEL_ERROR : TURN_LOG_LEVEL_WARNING,
+                "eBPF: runtime initialization failed at %s: %s. %s\n", operation, strerror(error),
                 turn_params.ebpf_required ? "Filter required, exiting" : "Continuing without filtering");
   turn_filter_cleanup();
   if (turn_params.ebpf_required) {
@@ -55,7 +55,7 @@ void turn_ebpf_init(void) {
   turn_skel = turn_filter_bpf__open();
   if (!turn_skel) {
     ++turn_stats.load_errors;
-    turn_filter_failure("opening program", errno);
+    turn_filter_failure("program open", errno ? errno : EIO);
   } else {
     turn_skel->rodata->turn_observe = turn_stats.observe_only;
     turn_skel->rodata->turn_dtls = turn_params.dtls;
@@ -65,11 +65,14 @@ void turn_ebpf_init(void) {
     int error = turn_filter_bpf__load(turn_skel);
     if (error) {
       ++turn_stats.load_errors;
-      turn_filter_failure("loading program", -error);
+      turn_filter_failure("kernel program load", -error);
     } else {
       turn_cpus = libbpf_num_possible_cpus();
       if (turn_cpus > 0) {
         turn_values = turn_calloc(turn_cpus, sizeof(*turn_values));
+      } else {
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "eBPF: per-CPU counters unavailable at CPU discovery: %s\n",
+                      strerror(turn_cpus < 0 ? -turn_cpus : ENODEV));
       }
     }
   }
@@ -108,11 +111,11 @@ void turn_ebpf_ready(void) {
   if (turn_skel) {
     if (!turn_stats.attached_sockets) {
       ++turn_stats.attach_errors;
-      turn_filter_failure("finding UDP listeners", ENODEV);
+      turn_filter_failure("UDP listener discovery", ENODEV);
     } else {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "eBPF: attached to %llu UDP listener sockets (%s)\n",
-                    (unsigned long long)turn_stats.attached_sockets,
-                    turn_stats.observe_only ? "observe-only" : "enforcing");
+      TURN_LOG_FUNC(
+          TURN_LOG_LEVEL_INFO, "eBPF: runtime initialized successfully, attached to %llu UDP listener sockets (%s)\n",
+          (unsigned long long)turn_stats.attached_sockets, turn_stats.observe_only ? "observe-only" : "enforcing");
     }
   }
   pthread_mutex_unlock(&turn_filter_lock);

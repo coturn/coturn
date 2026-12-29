@@ -40,16 +40,22 @@ def binding(sock, address, request=BINDING):
 
 
 @contextlib.contextmanager
-def server(args, flags, failure=None):
+def server(args, flags, failure=None, config=()):
     with socket_on_loopback() as udp, socket_on_loopback(socket.SOCK_STREAM) as tcp:
         address = udp.getsockname()
         port = tcp.getsockname()[1]
-    cmd = [args.server, "-n", "-L", HOST, "-E", HOST, "-p", str(address[1]), "-m", "2",
+    cmd = [args.server, "-L", HOST, "-E", HOST, "-p", str(address[1]), "-m", "2",
            "--no-tcp", "--no-tls", "--no-auth", "--cli=false", "--log-file=stdout",
            "--pidfile="] + flags
     if args.metrics:
         cmd.extend(["--prometheus", "--prometheus-address=" + HOST, f"--prometheus-port={port}"])
-    with tempfile.NamedTemporaryFile() as log, socket_on_loopback() as probe:
+    with tempfile.NamedTemporaryFile(mode="w") as conf, tempfile.NamedTemporaryFile() as log, socket_on_loopback() as probe:
+        if config:
+            conf.write("\n".join(config) + "\n")
+            conf.flush()
+            cmd.extend(["-c", conf.name])
+        else:
+            cmd.append("-n")
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
         try:
             if failure:
@@ -88,9 +94,11 @@ def metrics(port):
                 if line.startswith("turn_ebpf_")}
 
 
-def exercise(args, denied, flags, observe):
-    with server(args, flags) as (address, port, log), socket_on_loopback() as allowed:
-        check("eBPF: attached" in log, "Missing filter attachment")
+def exercise(args, denied, flags, mode, config=()):
+    observe = mode == "observe"
+    with server(args, flags, config=config) as (address, port, log), socket_on_loopback() as allowed:
+        check(f"eBPF: configured mode={mode}" in log, "Wrong configured mode")
+        check("eBPF: runtime initialized successfully, attached to" in log, "Missing filter attachment")
         for sock in denied:
             check(binding(sock, address) == observe, "Source port decision mismatch")
         with socket_on_loopback() as client:
@@ -124,33 +132,48 @@ def main():
     parser.add_argument("--kernel", action="store_true", help="fail if kernel filtering is unavailable")
     parser.add_argument("--metrics", action="store_true", help="require Prometheus support")
     args = parser.parse_args()
-    with server(args, ["--ebpf-deny-source-port=0"], failure="1-65535"):
-        pass
+    for invalid_mode in ("true", "false", "unknown"):
+        with server(args, [f"--ebpf-filter={invalid_mode}"], failure="enabled, required, or observe"):
+            pass
+    for invalid in ("", "0", "65536", "53,", ",53", "53,,121", "121-53", "53-", "53-121-123", "53x"):
+        with server(args, [f"--ebpf-deny-source-port={invalid}"], failure="1-65535"):
+            pass
     with socket_on_loopback() as first, socket_on_loopback() as second:
         denied = [first, second]
-        policy = [f"--ebpf-deny-source-port={s.getsockname()[1]}" for s in denied]
+        first_port, second_port = (sock.getsockname()[1] for sock in denied)
+        policy = [f"--ebpf-deny-source-port=1,2-3,{first_port}",
+                  f"--ebpf-deny-source-port={second_port - 1}-{second_port},65535-65535"]
         with server(args, policy) as (address, _, log):
-            check("eBPF: attached" not in log and binding(first, address), "Filter enabled by default")
-        with server(args, policy + ["--ebpf-filter", "--rfc3489-compatibility"]) as (address, port, log):
+            check("eBPF: configured mode=disabled" in log and
+                  "eBPF: runtime initialization skipped (disabled)" in log and binding(first, address),
+                  "Filter enabled by default")
+        with server(args, policy + ["--ebpf-filter=enabled", "--rfc3489-compatibility"]) as (address, port, log):
             with socket_on_loopback() as classic:
                 check(binding(classic, address, CLASSIC), "Legacy Binding failed")
             unavailable = "lacks Linux eBPF support" in log
             fallback = "Continuing without filtering" in log
             if unavailable or fallback:
+                stages = ("build support check",) if unavailable else (
+                    "program open", "kernel program load", "SO_ATTACH_BPF", "UDP listener discovery")
+                check(any(f"eBPF: runtime initialization failed at {stage}:" in log for stage in stages),
+                      "Missing failure stage")
                 check(binding(first, address), "Fallback lost traffic")
-                if args.metrics and fallback:
+                if args.metrics and not unavailable:
                     values = metrics(port)
                     check(values["turn_ebpf_enabled"] == 0 and values["turn_ebpf_attached_sockets"] == 0, values)
                     check(sum(v for k, v in values.items() if k.startswith("turn_ebpf_errors_total")) == 1, values)
         if unavailable or fallback:
+            with server(args, policy + ["--ebpf-filter=observe"]) as (address, _, _):
+                check(binding(first, address), "Observe fallback lost traffic")
             failure = "lacks Linux eBPF support" if unavailable else "Filter required, exiting"
-            with server(args, ["--ebpf-required"], failure=failure):
+            with server(args, ["--ebpf-filter=required"], failure=failure):
                 pass
             check(not args.kernel, "Kernel filtering unavailable")
             print("PASS disabled, fallback and required startup. SKIP kernel packet tests")
             return
-        exercise(args, denied, policy + ["--ebpf-required", "--ebpf-observe-only"], True)
-        exercise(args, denied, policy + ["--ebpf-required"], False)
+        exercise(args, denied, policy + ["--ebpf-filter"], "enabled")
+        exercise(args, denied, policy + ["--ebpf-filter=observe"], "observe")
+        exercise(args, denied, policy[:1], "required", config=[policy[1][2:], "ebpf-filter=required"])
         print("PASS eBPF enforcement and observe-only")
 
 

@@ -279,12 +279,13 @@ function validate_ipv6() {
     --user 0:0 --cap-drop ALL --cap-add BPF --cap-add SETUID --cap-add SETGID \
     --cap-add NET_BIND_SERVICE "$IMAGE" -n --log-file=stdout --proc-user=nobody \
     --listening-ip=127.0.0.1 --relay-ip=127.0.0.1 --relay-threads=2 --no-tls \
-    --ebpf-required --ebpf-observe-only)
+    --ebpf-filter=observe)
   teardown() { docker rm -f "$container" >/dev/null; }
   for _ in {1..50}; do
     logs=$(docker logs "$container" 2>&1)
     if [[ "$logs" == *"New UID: nobody"* ]]; then
-      [[ "$logs" == *"eBPF: attached to 2 UDP listener sockets (observe-only)"* ]]
+      [[ "$logs" == *"eBPF: configured mode=observe"* &&
+         "$logs" == *"eBPF: runtime initialized successfully, attached to 2 UDP listener sockets (observe-only)"* ]]
       return
     fi
     sleep 0.2

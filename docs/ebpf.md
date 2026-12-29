@@ -34,21 +34,19 @@ external BPF object, pinned maps or bpffs mount.
 Add these lines to an existing server configuration and restart.
 
 ```ini
-ebpf-filter
-ebpf-observe-only
+ebpf-filter=observe
 # Optional policy examples. Leave commented unless these ports are unwanted.
-#ebpf-deny-source-port=53
-#ebpf-deny-source-port=121
+#ebpf-deny-source-port=53,121,5000-5010
 ```
 
 | Command line | Effect |
 | --- | --- |
-| `--ebpf-filter` | Try to load and attach. Warn and continue unfiltered if support is absent, loading fails, or no listener can be used. |
-| `--ebpf-required` | Enable the filter and exit if unavailable or attachment fails. Can be combined with observation mode. |
-| `--ebpf-observe-only` | Count decisions while passing every datagram to Coturn. |
-| `--ebpf-deny-source-port=N` | Match a UDP source port from 1 through 65535. Repeat for more ports. The default list is empty. |
+| `--ebpf-filter` or `--ebpf-filter=enabled` | Enforce filtering. Warn and continue unfiltered if setup fails. |
+| `--ebpf-filter=required` | Enforce filtering. Exit at startup if setup fails. |
+| `--ebpf-filter=observe` | Count decisions while passing every datagram. Warn and continue unfiltered if setup fails. |
+| `--ebpf-deny-source-port=LIST` | Match comma-separated UDP source ports and inclusive ranges from 1 through 65535. Use no spaces within the list. Repeat to add entries. The default list is empty. |
 
-The last two options alone leave filtering disabled. If attachment fails
+Omit `ebpf-filter` to leave filtering disabled. If attachment fails
 partway through setup, Coturn removes the filters already attached. It exits
 if it cannot restore an unfiltered set of listeners.
 
@@ -121,7 +119,7 @@ docker run --rm --network host --user 0:0 --cap-drop ALL \
   --cap-add BPF --cap-add SETUID --cap-add SETGID --cap-add NET_BIND_SERVICE \
   -v "$PWD/turnserver.conf:/etc/coturn/turnserver.conf:ro" \
   coturn:ebpf -c /etc/coturn/turnserver.conf --log-file=stdout \
-  --proc-user=nobody --ebpf-required --ebpf-observe-only
+  --proc-user=nobody --ebpf-filter=observe
 ```
 
 For a Compose bridge deployment, publish the configured listener and relay
@@ -149,11 +147,10 @@ services:
       - --min-port=49160
       - --max-port=49259
       - --proc-user=nobody
-      - --ebpf-required
-      - --ebpf-observe-only
+      - --ebpf-filter=observe
 ```
 
-Both examples require successful attachment. Check the runtime's
+Verify attachment in the logs after starting either example. Check the runtime's
 [seccomp profile](https://docs.docker.com/engine/security/seccomp/)
 if `bpf()` fails with a permission error. Keep syscall restrictions in
 place and review any needed exception with the host administrator.
@@ -165,8 +162,11 @@ Verify attachment and network reachability separately on the target host.
 
 ## Verify and roll back
 
-1. Look for `eBPF: attached to N UDP listener sockets (observe-only)` with
-   a positive count. Check the new UID and GID when using privilege drop.
+1. The startup log reports `eBPF: configured mode=observe` (or the mode
+   you selected, including `disabled`). Check for a separate
+   `eBPF: runtime initialized successfully` message with a positive
+   listener count. A failure message identifies the setup stage and error.
+   Check the new UID and GID when using privilege drop.
    A running process alone does not prove attachment in optional mode.
 2. With Prometheus support, enable `--prometheus --prometheus-address=127.0.0.1`
    and check from the server's network namespace.
@@ -187,10 +187,10 @@ Verify attachment and network reachability separately on the target host.
    For an isolated loopback test in a capable Linux checkout, run
    `python3 examples/run_tests_ebpf.py --server build/bin/turnserver --kernel --metrics`.
    Omit `--metrics` for builds without Prometheus.
-4. Remove `ebpf-observe-only` and restart to enforce. Confirm the log says
-   `enforcing` and repeat the client tests. To stop dropping, restore
-   observation mode. For full rollback remove both `ebpf-filter` and
-   `ebpf-required` from config and arguments, restart and remove extra BPF
+4. Set `ebpf-filter=enabled` or `ebpf-filter=required` and restart to enforce.
+   Confirm the log says `enforcing` and repeat the client tests. To stop
+   dropping, restore `ebpf-filter=observe`. For full rollback, remove
+   `ebpf-filter` from config and arguments, restart and remove extra BPF
    privileges. Closing the sockets releases their filters.
 
 ## Measure the impact

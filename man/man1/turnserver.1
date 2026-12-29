@@ -531,23 +531,17 @@ Drop invalid packets early. Enabled by default.
 Log invalid packets. The default behaviour is to not log invalid packets.
 .TP
 .B
-\fB\-\-ebpf\-filter\fP
-Enable Linux eBPF filtering on client UDP listeners (default off).
-Check packet framing before userspace processing. Relay sockets and TCP
-listeners are unaffected. Requires a build with eBPF support.
-Warn and continue unfiltered if unavailable.
+\fB\-\-ebpf\-filter\fP[=<mode>]
+Enable Linux eBPF filtering on client UDP listeners. Omit to disable it.
+A bare option uses \fBenabled\fP.
+Use \fBenabled\fP to enforce with fallback, \fBrequired\fP to enforce or
+fail startup, or \fBobserve\fP to count decisions while passing every
+datagram. Observe mode warns and continues if filtering is unavailable.
 .TP
 .B
-\fB\-\-ebpf\-required\fP
-Enable eBPF and exit if the filter cannot be loaded or attached.
-.TP
-.B
-\fB\-\-ebpf\-observe\-only\fP
-With filtering enabled, count decisions but pass every datagram.
-.TP
-.B
-\fB\-\-ebpf\-deny\-source\-port\fP <port>
-Deny a UDP source port (1 to 65535, repeatable) when filtering.
+\fB\-\-ebpf\-deny\-source\-port\fP <list>
+Deny comma-separated UDP source ports and inclusive ranges (1 to 65535).
+Repeat the option to add entries.
 The list is empty by default. Observe mode counts these matches too.
 .TP
 .B
