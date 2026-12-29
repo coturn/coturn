@@ -250,6 +250,10 @@ turn_params_t turn_params = {
     false, /* rfc3489_compatibility */
     false, /* respond_http_unsupported */
     false, /* drop_invalid_packets_log */
+    false, /* ebpf_filter */
+    false, /* ebpf_required */
+    false, /* ebpf_observe_only */
+    {0},   /* ebpf_deny_source_ports */
 #if defined(__linux__)
     true,  /* udp_recvmmsg (on by default; disable with --udp-recvmmsg=false) */
     false, /* udp_recvmmsg_log */
@@ -1567,6 +1571,10 @@ static char Usage[] =
     " --drop-invalid-packets-log			   Log invalid packets. The default behaviour is to not log "
     "invalid packets.\n"
     "                        Default: false\n"
+    " --ebpf-filter                         Enable Linux eBPF filtering on UDP listeners (default off).\n"
+    " --ebpf-required                       Enable eBPF and fail startup if unavailable.\n"
+    " --ebpf-observe-only                   Count filter decisions without dropping packets.\n"
+    " --ebpf-deny-source-port=<port>         Deny UDP source port 1-65535 (repeatable).\n"
 #if defined(__linux__)
     " --udp-recvmmsg				   Linux-only batched UDP receive via recvmmsg() on the "
     "shared fan-in sockets (the client listener and, when --multiplex-peer is set, the per-thread relay socket). "
@@ -1813,6 +1821,10 @@ enum EXTRA_OPTS {
   RESPONSE_ORIGIN_ONLY_WITH_RFC5780_OPT,
   RESPOND_HTTP_UNSUPPORTED_OPT,
   DROP_INVALID_PACKETS_LOG_OPT,
+  EBPF_FILTER_OPT,
+  EBPF_REQUIRED_OPT,
+  EBPF_OBSERVE_ONLY_OPT,
+  EBPF_DENY_SOURCE_PORT_OPT,
 #if defined(__linux__)
   UDP_RECVMMSG_OPT,
   UDP_RECVMMSG_LOG_OPT,
@@ -1991,6 +2003,10 @@ static const struct myoption long_options[] = {
     {"response-origin-only-with-rfc5780", optional_argument, NULL, RESPONSE_ORIGIN_ONLY_WITH_RFC5780_OPT},
     {"respond-http-unsupported", optional_argument, NULL, RESPOND_HTTP_UNSUPPORTED_OPT},
     {"drop-invalid-packets-log", optional_argument, NULL, DROP_INVALID_PACKETS_LOG_OPT},
+    {"ebpf-filter", optional_argument, NULL, EBPF_FILTER_OPT},
+    {"ebpf-required", optional_argument, NULL, EBPF_REQUIRED_OPT},
+    {"ebpf-observe-only", optional_argument, NULL, EBPF_OBSERVE_ONLY_OPT},
+    {"ebpf-deny-source-port", required_argument, NULL, EBPF_DENY_SOURCE_PORT_OPT},
 #if defined(__linux__)
     {"udp-recvmmsg", optional_argument, NULL, UDP_RECVMMSG_OPT},
     {"udp-recvmmsg-log", optional_argument, NULL, UDP_RECVMMSG_LOG_OPT},
@@ -2902,6 +2918,24 @@ static void set_option(int c, char *value) {
   case DROP_INVALID_PACKETS_LOG_OPT:
     turn_params.drop_invalid_packets_log = get_bool_value(value);
     break;
+  case EBPF_FILTER_OPT:
+    turn_params.ebpf_filter = get_bool_value(value);
+    break;
+  case EBPF_REQUIRED_OPT:
+    turn_params.ebpf_required = get_bool_value(value);
+    break;
+  case EBPF_OBSERVE_ONLY_OPT:
+    turn_params.ebpf_observe_only = get_bool_value(value);
+    break;
+  case EBPF_DENY_SOURCE_PORT_OPT: {
+    const uint16_t port = get_port_value(value);
+    if (!port) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "--ebpf-deny-source-port must be 1-65535\n");
+      exit(1);
+    }
+    turn_params.ebpf_deny_source_ports[port / 8] |= 1u << (port % 8);
+    break;
+  }
 #if defined(__linux__)
   case UDP_RECVMMSG_OPT:
     turn_params.udp_recvmmsg = get_bool_value(value);
@@ -3851,6 +3885,20 @@ int main(int argc, char **argv) {
       set_option(c, optarg);
     }
   }
+
+  if (turn_params.ebpf_required) {
+    turn_params.ebpf_filter = true;
+  }
+#ifndef TURN_HAVE_EBPF
+  if (turn_params.ebpf_filter) {
+    TURN_LOG_FUNC(turn_params.ebpf_required ? TURN_LOG_LEVEL_ERROR : TURN_LOG_LEVEL_WARNING,
+                  "This build lacks Linux eBPF support. Rebuild with -DWITH_EBPF=ON or ./configure --enable-ebpf.\n");
+    if (turn_params.ebpf_required) {
+      exit(1);
+    }
+    turn_params.ebpf_filter = false;
+  }
+#endif
 
 #if defined(__linux__)
   /* udp_sendmmsg is not a user-visible CLI flag; it is derived from the

@@ -83,6 +83,24 @@ set(SOURCE_FILES
     dbdrivers/dbd_redis.c
     )
 
+option(WITH_EBPF "Build the Linux UDP listener eBPF filter" OFF)
+if(WITH_EBPF)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "WITH_EBPF requires Linux")
+    endif()
+    pkg_check_modules(LIBBPF REQUIRED IMPORTED_TARGET libbpf>=1.0)
+    find_program(BPF_CLANG clang)
+    find_program(BPFTOOL bpftool)
+    if(NOT BPF_CLANG OR NOT BPFTOOL)
+        message(FATAL_ERROR "WITH_EBPF requires clang and bpftool")
+    endif()
+    execute_process(COMMAND ${BPF_CLANG} -target bpf -c -x c /dev/null -o /dev/null
+        RESULT_VARIABLE bpf_status)
+    if(NOT bpf_status EQUAL 0)
+        message(FATAL_ERROR "WITH_EBPF requires clang with the BPF target")
+    endif()
+endif()
+
 find_package(SQLite)
 if(SQLite_FOUND)
     list(APPEND turnserver_LIBS SQLite::sqlite)

@@ -202,6 +202,7 @@ fi
 
 # Installation directory options
 
+enable_ebpf=no
 ac_prev=
 ac_dashdash=
 for ac_option
@@ -224,6 +225,11 @@ do
   case $ac_dashdash$ac_option in
   --)
     ac_dashdash=yes ;;
+
+  --enable-ebpf)
+    enable_ebpf=yes ;;
+  --disable-ebpf)
+    enable_ebpf=no ;;
 
   -bindir | --bindir | --bindi | --bind | --bin | --bi)
     ac_prev=BINDIR ;;
@@ -861,6 +867,18 @@ fi
 ###########################
 # Test Prometheus
 ###########################
+
+if [ "$enable_ebpf" = yes ]; then
+    BPF_CLANG=${BPF_CLANG:-clang}
+    BPFTOOL=${BPFTOOL:-bpftool}
+    if [ "$(uname)" != Linux ] || ! testpkg_db 'libbpf >= 1.0' ||
+       ! command -v "$BPFTOOL" >/dev/null ||
+       ! "$BPF_CLANG" -target bpf -c -x c /dev/null -o /dev/null; then
+        ${ECHO_CMD} "ERROR: --enable-ebpf requires Linux, libbpf >= 1.0, bpftool and clang with the BPF target"
+        cleanup
+        exit 1
+    fi
+fi
 
 if [ -z "${TURN_NO_PROMETHEUS}" ] ; then
 
