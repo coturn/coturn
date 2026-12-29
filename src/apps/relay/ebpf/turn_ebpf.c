@@ -33,7 +33,6 @@ static void turn_filter_cleanup(void) {
   turn_values = NULL;
   turn_filter_bpf__destroy(turn_skel);
   turn_skel = NULL;
-  turn_stats.enabled = false;
 }
 
 static void turn_filter_failure(const char *operation, int error) {
@@ -89,7 +88,6 @@ void turn_ebpf_attach(int fd) {
     } else {
       turn_listeners = turn_realloc(turn_listeners, (turn_stats.attached_sockets + 1) * sizeof(*turn_listeners));
       turn_listeners[turn_stats.attached_sockets++] = fd;
-      turn_stats.enabled = true;
     }
   }
   pthread_mutex_unlock(&turn_filter_lock);
@@ -130,7 +128,7 @@ void turn_ebpf_shutdown(void) {
 bool turn_ebpf_snapshot(turn_ebpf_stats *stats) {
   pthread_mutex_lock(&turn_filter_lock);
   *stats = turn_stats;
-  bool ok = turn_stats.enabled;
+  bool ok = stats->attached_sockets > 0;
   if (ok) {
     uint64_t *totals[] = {&stats->stun,
                           &stats->channel_data,
@@ -153,6 +151,7 @@ bool turn_ebpf_snapshot(turn_ebpf_stats *stats) {
       }
     }
   }
+  stats->enabled = stats->attached_sockets > 0;
   pthread_mutex_unlock(&turn_filter_lock);
   return ok;
 }

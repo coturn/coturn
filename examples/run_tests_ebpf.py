@@ -69,6 +69,16 @@ def server(args, flags, failure=None, config=()):
                     break
             else:
                 raise AssertionError("Server failed to answer Binding")
+            if args.metrics:
+                while proc.poll() is None and time.monotonic() < deadline:
+                    try:
+                        if "turn_ebpf_enabled" in metrics(port):
+                            break
+                    except (OSError, http.client.HTTPException):
+                        pass
+                    time.sleep(0.05)
+                else:
+                    raise AssertionError("Prometheus exporter did not become ready")
             yield address, port, Path(log.name).read_text()
             check(proc.poll() is None, "Server stopped unexpectedly")
         except Exception:
