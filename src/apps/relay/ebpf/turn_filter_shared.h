@@ -20,7 +20,12 @@ static inline unsigned int turn_classify_header(const unsigned char *header, uns
     return TURN_FILTER_SHORT_PACKET;
   }
   const unsigned short port = ((unsigned short)header[0] << 8) | header[1];
-  if (deny_ports[port >> 3] & (1u << (port & 7))) {
+  unsigned int port_index = port >> 3;
+#ifdef __bpf__
+  /* Keep the array bound visible to the verifier after optimization. */
+  asm volatile("" : "+r"(port_index));
+#endif
+  if (deny_ports[port_index & 8191u] & (1u << (port & 7))) {
     return TURN_FILTER_SOURCE_PORT;
   }
 
