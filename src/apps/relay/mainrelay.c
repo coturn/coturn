@@ -2133,25 +2133,21 @@ void encrypt_aes_128(unsigned char *in, const unsigned char *mykey) {
   unsigned char *base64_encoded = base64encode(total, totalSize);
   printf("%s\n", base64_encoded);
 }
-static void generate_aes_128_key(char *filePath, unsigned char *returnedKey) {
-  unsigned char key[16];
 
-  // TODO: Document why this is called...?
-  turn_srandom();
-
-// generate two 64-bit random values
-#if LONG_MAX > 0xffffffff
-  uint64_t random_value_0 = (uint64_t)turn_random_number();
-  uint64_t random_value_1 = (uint64_t)turn_random_number();
-#else
-  uint64_t random_value_0 = (((uint64_t)turn_random_number()) << 32) | (uint64_t)turn_random_number();
-  uint64_t random_value_1 = (((uint64_t)turn_random_number()) << 32) | (uint64_t)turn_random_number();
-#endif
-
-  for (size_t i = 0; i < 16; ++i) {
-    // store the 128 random bits in the key array
-    key[i] = (i < 8) ? (random_value_0 >> (i * 8)) & 0xff : (random_value_1 >> ((i - 8) * 8)) & 0xff;
+/* turn_random_bytes() aborts on failure; a broken OpenSSL configuration deserves an ordinary error and exit. */
+static void turn_require_random_bytes(void) {
+  uint8_t probe[16] = {0};
+  if (RAND_bytes(probe, sizeof(probe)) != 1) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR,
+                  "CONFIG: OpenSSL cannot supply random bytes; check the random generator and the providers in the "
+                  "OpenSSL configuration\n");
+    exit(-1);
   }
+}
+
+static void generate_aes_128_key(char *filePath, unsigned char *returnedKey) {
+  unsigned char key[16] = {0};
+  turn_random_bytes(key, sizeof(key));
 
   FILE *fptr = fopen(filePath, "wb");
   if (!fptr) {
@@ -3203,6 +3199,7 @@ static int adminmain(int argc, char **argv) {
   while (((c = getopt_long(argc, argv, ADMIN_OPTIONS, uo.u.o, NULL)) != -1)) {
     switch (c) {
     case 'P':
+      turn_require_random_bytes(); /* for the salt */
       if (pwd[0]) {
         char result[257];
         generate_new_enc_password((char *)pwd, result);
@@ -3251,6 +3248,7 @@ static int adminmain(int argc, char **argv) {
       ct = TA_DELETE_USER;
       break;
     case 'A':
+      turn_require_random_bytes(); /* for the salt of the stored password */
       ct = TA_UPDATE_USER;
       is_admin = 1;
       break;
@@ -3349,6 +3347,7 @@ static int adminmain(int argc, char **argv) {
       }
       break;
     case 'x':
+      turn_require_random_bytes();
       generate_aes_128_key(optarg, generated_key);
       exit(0);
       break;
@@ -3988,6 +3987,8 @@ int main(int argc, char **argv) {
     }
   }
 
+  turn_require_random_bytes();
+
   if (use_web_admin && turn_params.no_tls) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "CONFIG: WARNING: web-admin support not compatible with --no-tls option.\n");
     use_web_admin = 0;
@@ -4136,11 +4137,7 @@ int main(int argc, char **argv) {
     /* Process-wide ephemeral key for challenge nonces (no
      * --stateless-nonce-secret configured). A restart invalidates outstanding
      * nonces, which just re-triggers the standard 438 re-auth. */
-    if (RAND_bytes(turn_params.stateless_nonce_key, sizeof(turn_params.stateless_nonce_key)) != 1) {
-      for (size_t i = 0; i < sizeof(turn_params.stateless_nonce_key); ++i) {
-        turn_params.stateless_nonce_key[i] = (uint8_t)turn_random_number();
-      }
-    }
+    turn_random_bytes(turn_params.stateless_nonce_key, sizeof(turn_params.stateless_nonce_key));
   }
 
   setup_server();

@@ -284,15 +284,7 @@ static uint32_t dtls_half_open_cap(void) {
 static unsigned char dtls_cookie_secret[COOKIE_SECRET_LENGTH];
 static pthread_once_t dtls_cookie_secret_once = PTHREAD_ONCE_INIT;
 
-static void init_dtls_cookie_secret(void) {
-  if (RAND_bytes(dtls_cookie_secret, sizeof(dtls_cookie_secret)) == 1) {
-    return;
-  }
-
-  for (size_t i = 0; i < sizeof(dtls_cookie_secret); ++i) {
-    dtls_cookie_secret[i] = (unsigned char)turn_random_number();
-  }
-}
+static void init_dtls_cookie_secret(void) { turn_random_bytes(dtls_cookie_secret, sizeof(dtls_cookie_secret)); }
 
 static int generate_cookie(SSL *ssl, unsigned char *cookie, unsigned int *cookie_len) {
   unsigned char buffer[sizeof(struct in6_addr) + sizeof(in_port_t)];
