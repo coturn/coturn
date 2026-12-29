@@ -251,6 +251,9 @@ size_t turn_oauth_hmackey_size(size_t mac_key_len, SHATYPE shatype, bool legacy)
  * To be implemented with openssl
  */
 
+/* Fail-fast like turn_malloc(): log and abort() rather than return bytes that did not come from RAND_bytes(). */
+void turn_random_bytes(void *buf, size_t size);
+
 #define TURN_RANDOM_SIZE (sizeof(long))
 long turn_random_number(void);
 
