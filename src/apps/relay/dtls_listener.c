@@ -1733,19 +1733,22 @@ static int reopen_server_socket(dtls_listener_relay_server_type *server, evutil_
     }
 
     turn_socket_set_reuseport_lb(udp_listen_fd);
+#ifdef TURN_HAVE_EBPF
+    turn_ebpf_attach(udp_listen_fd);
+#endif
 
     if (addr_bind(udp_listen_fd, &server->addr, 1, 1, UDP_SOCKET) < 0) {
       char saddr[MAX_IOA_ADDR_STRING] = {0};
       addr_to_string(&server->addr, saddr);
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot bind local socket to addr %s. Error: %s\n", saddr, strerror(errno));
+#ifdef TURN_HAVE_EBPF
+      turn_ebpf_forget(udp_listen_fd);
+#endif
       socket_closesocket(udp_listen_fd);
       server->udp_listen_s->fd = -1;
       return -1;
     }
 
-#ifdef TURN_HAVE_EBPF
-    turn_ebpf_attach(udp_listen_fd);
-#endif
     server->udp_listen_ev =
         event_new(server->e->event_base, udp_listen_fd, EV_READ | EV_PERSIST, udp_server_input_handler, server);
 
