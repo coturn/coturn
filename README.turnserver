@@ -315,6 +315,16 @@ Flags:
 
 --drop-invalid-packets-log	Log invalid packets. The default behaviour is to not log invalid packets.
 
+--ebpf-filter		Enable Linux eBPF on client UDP listeners (default off).
+			Build with --enable-ebpf or -DWITH_EBPF=ON. If unavailable,
+			warn and continue unfiltered. See docs/ebpf.md.
+
+--ebpf-required		Enable the filter and exit on load or attachment failure.
+
+--ebpf-observe-only	With the filter enabled, count decisions and pass all packets.
+
+--ebpf-deny-source-port <port>	Deny a UDP source port (1-65535, repeatable) when filtering.
+
 --udp-recvmmsg		Enable Linux-only batched UDP receive via recvmmsg() on UDP sockets.
 			Auto-enabled when --multiplex-peer is set; pass --udp-recvmmsg=0
 			to override.

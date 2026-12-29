@@ -23,6 +23,7 @@ RUN apk update \
 # Build without the user database backends (SQLite, PostgreSQL, MySQL, Redis,
 # MongoDB), if `coturn_slim` is `yes`. Prometheus support stays.
 ARG coturn_slim=no
+ARG WITH_EBPF=OFF
 
 # Install Coturn build dependencies.
 RUN apk add --no-cache \
@@ -30,6 +31,7 @@ RUN apk add --no-cache \
         libevent-dev \
         openssl-dev \
         libmicrohttpd-dev \
+ && if [ "${WITH_EBPF}" = ON ]; then apk add --no-cache clang bpftool libbpf-dev pkgconf; fi \
  && if [ "${coturn_slim}" != 'yes' ]; then true \
  && apk add --no-cache \
         postgresql-dev mariadb-connector-c-dev sqlite-dev \
@@ -67,7 +69,9 @@ RUN if [ "${coturn_git_ref}" != 'HEAD' ]; then true \
  && true; fi
 
 # Build Coturn from sources.
-RUN CFLAGS="-O3" ./configure --prefix=/usr \
+RUN ebpf_flag="" \
+ && if [ "${WITH_EBPF}" = ON ]; then ebpf_flag=--enable-ebpf; fi \
+ && CFLAGS="-O3" ./configure --prefix=/usr ${ebpf_flag} \
                 --turndbdir=/var/lib/coturn \
                 --disable-rpath \
                 --sysconfdir=/etc/coturn \
@@ -107,6 +111,7 @@ RUN chown -R nobody:nogroup /out/var/lib/coturn/
 FROM alpine:${alpine_ver} AS runtime
 
 ARG coturn_slim=no
+ARG WITH_EBPF=OFF
 
 # Update system packages.
 RUN apk update \
@@ -118,6 +123,7 @@ RUN apk update \
         libevent \
         libcrypto3 libssl3 \
         libmicrohttpd \
+ && if [ "${WITH_EBPF}" = ON ]; then apk add --no-cache libbpf; fi \
  && if [ "${coturn_slim}" != 'yes' ]; then true \
  && apk add --no-cache \
         libpq mariadb-connector-c sqlite-libs \

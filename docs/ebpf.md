@@ -1,0 +1,205 @@
+# Linux eBPF filtering for UDP listeners
+
+Coturn can attach a socket filter with `SO_ATTACH_BPF` to its client-facing
+UDP listeners, including sockets shared with DTLS. Rejected datagrams do
+not enter the userspace receive loop. The network stack has already handled
+them, so this cannot prevent link saturation or replace upstream filtering.
+It leaves TCP, TLS over TCP, peer relay sockets (including multiplexed
+relays), other processes and network interfaces alone.
+
+## Build
+
+Both build and runtime switches default to off. On Linux, add pkg-config,
+libbpf development files (1.0 or newer), Linux UAPI headers, a Clang with
+the BPF target and bpftool to the usual build dependencies. For example,
+on Debian trixie install `pkg-config libbpf-dev linux-libc-dev clang bpftool`.
+Choose one build system in a clean checkout.
+
+```sh
+cmake -S . -B build -DWITH_EBPF=ON
+cmake --build build --parallel --target turnserver
+```
+
+```sh
+./configure --enable-ebpf
+make bin/turnserver
+```
+
+Clang and bpftool generate a skeleton that embeds the program in turnserver.
+The runtime needs libbpf and its dependencies. It needs no compiler,
+external BPF object, pinned maps or bpffs mount.
+
+## Start in observation mode
+
+Add these lines to an existing server configuration and restart.
+
+```ini
+ebpf-filter
+ebpf-observe-only
+# Optional policy examples. Leave commented unless these ports are unwanted.
+#ebpf-deny-source-port=53
+#ebpf-deny-source-port=121
+```
+
+| Command line | Effect |
+| --- | --- |
+| `--ebpf-filter` | Try to load and attach. Warn and continue unfiltered if support is absent, loading fails, or no listener can be used. |
+| `--ebpf-required` | Enable the filter and exit if unavailable or attachment fails. Can be combined with observation mode. |
+| `--ebpf-observe-only` | Count decisions while passing every datagram to Coturn. |
+| `--ebpf-deny-source-port=N` | Match a UDP source port from 1 through 65535. Repeat for more ports. The default list is empty. |
+
+The last two options alone leave filtering disabled. If attachment fails
+partway through setup, Coturn removes the filters already attached. It exits
+if it cannot restore an unfiltered set of listeners.
+
+## What the filter checks
+
+* A UDP payload must have at least four bytes. The source port rule then
+  applies to all protocols, including DTLS. NAT can change that port and
+  legitimate clients can use any listed port.
+* STUN framing must have an aligned body length matching the datagram and
+  the STUN magic cookie, with an exception for RFC 3489 compatibility mode.
+* ChannelData checks account for UDP padding. Passing this check does not
+  establish that a channel is bound.
+* With DTLS enabled, recognized DTLS record prefixes pass to userspace.
+  Check real client handshakes in observation mode before enforcement.
+* Unrecognized framing can be dropped. A plausible header can still pass
+  with invalid contents. Coturn continues to validate messages, authenticate
+  clients and enforce allocation and peer permissions in userspace.
+
+This filter has no per-client rate limit or session state. Its decisions
+are independent of `--drop-invalid-packets`. Observe-only traffic still
+undergoes the normal userspace checks.
+
+## Kernel and process permissions
+
+Use a Linux kernel with BPF syscall support (`CONFIG_BPF_SYSCALL`), socket
+filters, per-CPU array maps and BPF global data support. Check the running
+kernel and policy on each deployment target. On modern systems where
+unprivileged BPF is disabled, grant the loader
+[CAP_BPF](https://man7.org/linux/man-pages/man7/capabilities.7.html)
+(available since Linux 5.8). Older kernels may require broader privileges
+or a higher locked-memory limit. Prefer leaving filtering off on those hosts.
+A security module, a user namespace or a syscall policy can still deny loading.
+
+Coturn loads and attaches during listener setup, before `--proc-user` and
+`--proc-group` take effect. For a root start, use `--proc-user` to switch
+to the service account and its primary group. Check that this account can
+access the database and logs. Existing sockets and map descriptors remain
+open after the switch. Verify metrics after dropping privileges.
+
+## Docker
+
+From the repository root, build either image. Replace `debian` with `alpine`
+for the Alpine variant. Both images default to `WITH_EBPF=OFF`.
+
+```sh
+docker build -f docker/coturn/debian/Dockerfile --build-arg WITH_EBPF=ON -t coturn:ebpf .
+```
+
+To run the image tests including attachment and privilege drop, use a
+local tag in the repository's image namespace. For example on ARM64, run
+the following from the repository root. On x86-64 use `platform=linux/amd64`.
+
+```sh
+docker tag coturn:ebpf coturn/coturn:ebpf-test
+TEST_EBPF=1 make -C docker/coturn test.docker tag=ebpf-test platform=linux/arm64/v8
+```
+
+The images normally run as nobody. Adding a capability alone may leave it
+ineffective for this user. The examples start as root with a limited set
+of capabilities and then drop privileges. `SETUID` and `SETGID` allow the
+account switch. Keep `NET_BIND_SERVICE` in the bounding set because the
+packaged binary carries this file capability. Use a trusted configuration
+with authentication and the correct listening and relay addresses.
+
+On a Linux host, host networking avoids Docker port translation. Supply a
+readable `turnserver.conf` in the working directory.
+
+```sh
+docker run --rm --network host --user 0:0 --cap-drop ALL \
+  --cap-add BPF --cap-add SETUID --cap-add SETGID --cap-add NET_BIND_SERVICE \
+  -v "$PWD/turnserver.conf:/etc/coturn/turnserver.conf:ro" \
+  coturn:ebpf -c /etc/coturn/turnserver.conf --log-file=stdout \
+  --proc-user=nobody --ebpf-required --ebpf-observe-only
+```
+
+For a Compose bridge deployment, publish the configured listener and relay
+ports one-to-one. This example limits UDP relays to 100 ports. Configure
+`external-ip` for the actual public and container relay addresses behind NAT.
+Publish additional ports for TLS, DTLS or TCP relays if used.
+
+```yaml
+services:
+  coturn:
+    image: coturn:ebpf
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [BPF, SETUID, SETGID, NET_BIND_SERVICE]
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "49160-49259:49160-49259/udp"
+    command:
+      - -c
+      - /etc/coturn/turnserver.conf
+      - --log-file=stdout
+      - --min-port=49160
+      - --max-port=49259
+      - --proc-user=nobody
+      - --ebpf-required
+      - --ebpf-observe-only
+```
+
+Both examples require successful attachment. Check the runtime's
+[seccomp profile](https://docs.docker.com/engine/security/seccomp/)
+if `bpf()` fails with a permission error. Keep syscall restrictions in
+place and review any needed exception with the host administrator.
+Avoid privileged containers, unrestricted seccomp and broad `SYS_ADMIN`
+grants. No interface administration capability is needed for this socket
+filter. Docker Desktop runs Linux containers inside a VM. Kernel support,
+capability handling and host networking vary with VM and runtime settings.
+Verify attachment and network reachability separately on the target host.
+
+## Verify and roll back
+
+1. Look for `eBPF: attached to N UDP listener sockets (observe-only)` with
+   a positive count. Check the new UID and GID when using privilege drop.
+   A running process alone does not prove attachment in optional mode.
+2. With Prometheus support, enable `--prometheus --prometheus-address=127.0.0.1`
+   and check from the server's network namespace.
+
+   ```sh
+   curl -fsS http://127.0.0.1:9641/metrics | grep '^turn_ebpf_'
+   ```
+
+   | Metric | Interpretation |
+   | --- | --- |
+   | `turn_ebpf_enabled` | 1 while attached |
+   | `turn_ebpf_attached_sockets` | Number of attached listener sockets |
+   | `turn_ebpf_observe_only` | 1 for observation mode. Check enabled separately. |
+   | `turn_ebpf_packets_total{action,reason}` | `pass` for `stun`, `channel_data`, `dtls`. Rejections use `would_drop` or `drop` with `short_packet`, `source_port`, `invalid_stun`, `invalid_channel_data` or `unknown_protocol`. |
+   | `turn_ebpf_errors_total{operation}` | Failures during `load`, `attach` or counter `read`. Check for read errors before interpreting flat counters. |
+
+3. Exercise normal Binding, allocation, ChannelData and any DTLS flows.
+   For an isolated loopback test in a capable Linux checkout, run
+   `python3 examples/run_tests_ebpf.py --server build/bin/turnserver --kernel --metrics`.
+   Omit `--metrics` for builds without Prometheus.
+4. Remove `ebpf-observe-only` and restart to enforce. Confirm the log says
+   `enforcing` and repeat the client tests. To stop dropping, restore
+   observation mode. For full rollback remove both `ebpf-filter` and
+   `ebpf-required` from config and arguments, restart and remove extra BPF
+   privileges. Closing the sockets releases their filters.
+
+## Measure the impact
+
+Compare disabled, observation and enforcement runs on an isolated test
+network. Keep kernel, network mode, worker count, receive batching and
+offered traffic fixed. Use separate client, server and peer hosts when
+possible. Repeat with ordinary relay traffic and a controlled mix of
+rejections. After warm-up, compare delivered packet rate, allocation
+success, latency and packet loss alongside process CPU, host CPU, softirq
+time and filter counter deltas. Kernel work can shift outside process CPU.
+Check for client or peer saturation before interpreting throughput.

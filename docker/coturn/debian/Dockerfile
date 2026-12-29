@@ -23,12 +23,14 @@ RUN apt-get update \
 # Build without the user database backends (SQLite, PostgreSQL, MySQL, Redis,
 # MongoDB), if `coturn_slim` is `yes`. Prometheus support stays.
 ARG coturn_slim=no
+ARG WITH_EBPF=OFF
 
 # Install Coturn build dependencies.
 RUN apt-get install -y --no-install-recommends --no-install-suggests \
             libevent-dev \
             libssl-dev \
             libmicrohttpd-dev \
+ && if [ "${WITH_EBPF}" = ON ]; then apt-get install -y --no-install-recommends clang bpftool libbpf-dev linux-libc-dev; fi \
  && if [ "${coturn_slim}" != 'yes' ]; then true \
  && apt-get install -y --no-install-recommends --no-install-suggests \
             libpq-dev libmariadb-dev libsqlite3-dev sqlite3 \
@@ -66,7 +68,9 @@ RUN if [ "${coturn_git_ref}" != 'HEAD' ]; then true \
  && true; fi
 
 # Build Coturn from sources.
-RUN CFLAGS="-O3" ./configure --prefix=/usr \
+RUN ebpf_flag="" \
+ && if [ "${WITH_EBPF}" = ON ]; then ebpf_flag=--enable-ebpf; fi \
+ && CFLAGS="-O3" ./configure --prefix=/usr ${ebpf_flag} \
                 --turndbdir=/var/lib/coturn \
                 --disable-rpath \
                 --sysconfdir=/etc/coturn \
@@ -106,6 +110,7 @@ RUN chown -R nobody:nogroup /out/var/lib/coturn/
 FROM debian:${debian_ver}-slim AS runtime
 
 ARG coturn_slim=no
+ARG WITH_EBPF=OFF
 
 # Update system packages.
 RUN apt-get update \
@@ -120,6 +125,7 @@ RUN apt-get update \
             libevent-openssl-2.1-7t64 libevent-pthreads-2.1-7t64 \
             libssl3t64 \
             libmicrohttpd12t64 \
+ && if [ "${WITH_EBPF}" = ON ]; then apt-get install -y --no-install-recommends libbpf1; fi \
  && if [ "${coturn_slim}" != 'yes' ]; then true \
  && apt-get install -y --no-install-recommends --no-install-suggests \
             libpq5 libmariadb3 libsqlite3-0 \
