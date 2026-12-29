@@ -203,3 +203,43 @@ rejections. After warm-up, compare delivered packet rate, allocation
 success, latency and packet loss alongside process CPU, host CPU, softirq
 time and filter counter deltas. Kernel work can shift outside process CPU.
 Check for client or peer saturation before interpreting throughput.
+
+### DigitalOcean benchmark
+
+Tests ran on dedicated NYC1 `c-4` droplets over private IPv4 with Ubuntu
+24.04 and four coturn relay threads. The invalid-only tests used a separate
+sender and server. Each trial sent malformed 120-byte UDP datagrams with
+unrecognized framing for 15 seconds. The table gives medians of three trials
+per mode. VM CPU busy is a percentage of all four vCPUs. Process CPU is a
+percentage of one vCPU.
+
+| Sender mode | eBPF | Sent packets/s | Server interface packets/s | VM CPU busy | turnserver CPU |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Paced | Off | 50,000 | 50,000 | 1.90% | 7.43% |
+| Paced | Enforcing | 50,000 | 50,000 | 0.11% | 0.00% |
+| Unpaced, four senders | Off | 325,658 | 169,429 | 19.30% | 70.45% |
+| Unpaced, four senders | Enforcing | 327,671 | 169,443 | 0.45% | 0.07% |
+
+At nearly identical receive rates, enforcement reduced VM CPU busy by 94.2%
+in the paced test and 97.7% in the unpaced test. Prometheus counted almost
+every datagram recorded at the server interface as an eBPF drop in the
+enabled runs. The unpaced server interface received about 52% of the offered
+packets in either mode. The receive plateau limits what this test can say
+about the filter's maximum throughput.
+
+Relay tests used a third droplet for the peer. The table gives median
+end-to-end relayed packets per second across three trials per mode for each
+unpaced workload and two trials per mode for the paced mixed workload.
+Mixed workloads added STUN Binding requests from a configured denied source
+port.
+
+| Relay workload | eBPF off | Observe only | Enforcing |
+| --- | ---: | ---: | ---: |
+| Unpaced relay only | 57,802 | 58,180 | 56,042 |
+| Unpaced relay with source-port probes | 58,069 | 58,521 | 58,071 |
+| Paced relay with source-port probes | 32,031 | 32,024 | 32,029 |
+
+The load generator had about 1% CPU idle during unpaced runs. In the paced
+mixed runs, median turnserver CPU went from 141.70% with eBPF off to 132.69%
+with enforcement, a 6.4% reduction, while enforcement dropped all 90,000
+source-port probes in each trial.
