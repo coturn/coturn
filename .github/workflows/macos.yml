@@ -59,6 +59,8 @@ jobs:
         working-directory: examples/
       - run: ./run_tests_dtls_default.sh
         working-directory: examples/
+      - run: ./run_tests_tls_versions.sh
+        working-directory: examples/
       - run: python3 ./run_tests_https_unsupported.py
         working-directory: examples/
       - run: python3 ./run_tests_no_even_port.py
@@ -137,6 +139,8 @@ jobs:
       - run: ./run_tests_conf.sh
         working-directory: examples/
       - run: ./run_tests_dtls_default.sh
+        working-directory: examples/
+      - run: ./run_tests_tls_versions.sh
         working-directory: examples/
       - run: ./run_tests_dtls_plaintext_reject.sh
         working-directory: examples/
