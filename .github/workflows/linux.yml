@@ -125,3 +125,19 @@ jobs:
         working-directory: examples/
       - run: ./run_tests_multiplex_peer.sh
         working-directory: examples/
+
+  rpm:
+    name: Build and install RPM (${{ matrix.prefix }})
+    strategy:
+      matrix:
+        prefix: [/usr, /opt/turnserver/x]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: almalinux:9
+    steps:
+      - name: Install RPM tools
+        run: |
+          dnf install -y epel-release dnf-plugins-core rpm-build git which sqlite systemd-rpm-macros systemd
+      - uses: actions/checkout@v7
+      - run: dnf --enablerepo=crb builddep -y rpm/turnserver.spec
+      - run: bash rpm/test-build.sh "${{ matrix.prefix }}"

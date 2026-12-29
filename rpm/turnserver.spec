@@ -14,7 +14,8 @@ Source0:	https://github.com/coturn/coturn/archive/%{version}.tar.gz
 BuildRequires:	gcc, make, redhat-rpm-config, sqlite-devel
 BuildRequires:	openssl-devel, libevent-devel >= 2.0.0, postgresql-devel
 BuildRequires:	hiredis-devel
-Requires:	openssl, sqlite, libevent >= 2.0.0, mysql-libs, postgresql-libs
+Requires(pre):	shadow-utils, /usr/bin/getent
+Requires:	openssl, sqlite, libevent >= 2.0.0, postgresql-libs
 Requires:	hiredis, perl-DBI, perl-libwww-perl
 Requires:	telnet
 %if 0%{?el6}
@@ -22,7 +23,6 @@ BuildRequires:	epel-release, mysql-devel
 Requires:	epel-release, mysql-libs
 %else
 BuildRequires:	mariadb-devel
-Requires: 	mariadb-libs
 %endif
 
 
@@ -138,15 +138,17 @@ mkdir -p %{buildroot}%{_localstatedir}/run/turnserver
 rm -rf "$RPM_BUILD_ROOT"
 
 %pre
-%{_sbindir}/groupadd -r turnserver 2> /dev/null || :
-%{_sbindir}/useradd -r -g turnserver -s /bin/false -c "TURN Server daemon" -d \
-		%{_datadir}/%{name} turnserver 2> /dev/null || :
+getent group turnserver >/dev/null || /usr/sbin/groupadd -r turnserver || exit 1
+getent passwd turnserver >/dev/null || /usr/sbin/useradd -r -g turnserver -s /bin/false \
+		-c "TURN Server daemon" -d %{_datadir}/%{name} turnserver || exit 1
 
 %post
 %if 0%{?el6}
 /sbin/chkconfig --add turnserver
 %else
-/bin/systemctl --system daemon-reload
+if [ -d /run/systemd/system ]; then
+	/bin/systemctl --system daemon-reload
+fi
 %endif
 
 %preun
