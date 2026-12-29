@@ -88,6 +88,7 @@ if(WITH_EBPF)
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
         message(FATAL_ERROR "WITH_EBPF requires Linux")
     endif()
+    find_package(PkgConfig REQUIRED)
     pkg_check_modules(LIBBPF REQUIRED IMPORTED_TARGET libbpf>=1.0)
     find_program(BPF_CLANG clang)
     find_program(BPFTOOL bpftool)
@@ -99,6 +100,21 @@ if(WITH_EBPF)
     if(NOT bpf_status EQUAL 0)
         message(FATAL_ERROR "WITH_EBPF requires clang with the BPF target")
     endif()
+
+    set(skeleton ${CMAKE_CURRENT_BINARY_DIR}/turn_filter.skel.h)
+    add_custom_command(OUTPUT ${skeleton}
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/build-skeleton.sh
+            ${BPF_CLANG} ${BPFTOOL} ${skeleton}
+            -I/usr/include/${CMAKE_LIBRARY_ARCHITECTURE} ${LIBBPF_CFLAGS}
+        DEPENDS ebpf/build-skeleton.sh ebpf/turn_filter.bpf.c ebpf/turn_filter_shared.h
+        BYPRODUCTS turn_filter.bpf.o
+        VERBATIM)
+    add_custom_target(turn_filter_skeleton DEPENDS ${skeleton})
+    list(APPEND SOURCE_FILES ebpf/turn_ebpf.c)
+    list(APPEND HEADER_FILES ebpf/turn_ebpf.h ebpf/turn_filter_shared.h)
+    list(APPEND turnserver_include_dirs ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
+    list(APPEND turnserver_LIBS PkgConfig::LIBBPF)
+    list(APPEND turnserver_DEFINED TURN_HAVE_EBPF)
 endif()
 
 find_package(SQLite)
@@ -223,6 +239,13 @@ if(BUILD_TESTING)
     target_compile_definitions(test_admin_realm PRIVATE ${turnserver_DEFINED} main=turnserver_main)
     target_include_directories(test_admin_realm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${turnserver_include_dirs})
     target_link_libraries(test_admin_realm PRIVATE turn_server ${turnserver_LIBS})
+endif()
+
+if(WITH_EBPF)
+    add_dependencies(turnserver turn_filter_skeleton)
+    if(BUILD_TESTING)
+        add_dependencies(test_admin_realm turn_filter_skeleton)
+    endif()
 endif()
 
 INSTALL(TARGETS ${PROJECT_NAME}

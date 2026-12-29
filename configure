@@ -878,6 +878,10 @@ if [ "$enable_ebpf" = yes ]; then
         cleanup
         exit 1
     fi
+    # Clang's target triple may include a vendor absent from the multiarch include path.
+    bpf_arch=$($CC -dumpmachine | sed 's/-unknown-/-/;s/-pc-/-/')
+    BPF_CFLAGS="-I/usr/include/${bpf_arch} ${PKG_CFLAGS}"
+    DBCFLAGS="${DBCFLAGS} -DTURN_HAVE_EBPF -Ibuild/obj -Isrc/apps/relay"
 fi
 
 if [ -z "${TURN_NO_PROMETHEUS}" ] ; then
@@ -1150,6 +1154,13 @@ ${ECHO_CMD} "MORECMD = ${MORECMD}" >> Makefile
 ${ECHO_CMD} "LDCONFIG=${LDCONFIG}" >> Makefile
 ${ECHO_CMD} "################################" >> Makefile
 ${ECHO_CMD} "" >> Makefile
+if [ "$enable_ebpf" = yes ]; then
+    ${ECHO_CMD} "BPF_CLANG = ${BPF_CLANG}" >> Makefile
+    ${ECHO_CMD} "BPFTOOL = ${BPFTOOL}" >> Makefile
+    ${ECHO_CMD} "BPF_CFLAGS = ${BPF_CFLAGS}" >> Makefile
+    ${ECHO_CMD} "EBPF_MODS = src/apps/relay/ebpf/turn_ebpf.c" >> Makefile
+    ${ECHO_CMD} "EBPF_HEADERS = src/apps/relay/ebpf/turn_ebpf.h build/obj/turn_filter.skel.h" >> Makefile
+fi
 cat Makefile.in >> Makefile
 
 ###############################
