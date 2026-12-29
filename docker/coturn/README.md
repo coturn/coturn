@@ -125,11 +125,12 @@ docker run -d --network=host --mount type=tmpfs,destination=/var/lib/coturn cotu
 
 ### Building with Linux eBPF support
 
-Both Dockerfiles accept `--build-arg WITH_EBPF=ON` (default `OFF`).
+Both Dockerfiles default to `WITH_EBPF=AUTO`. Set `WITH_EBPF=ON` to require
+eBPF build support or `WITH_EBPF=OFF` to omit it.
 Run from the repository root, substituting `alpine` for `debian` if desired.
 
 ```sh
-docker build --build-arg WITH_EBPF=ON -f docker/coturn/debian/Dockerfile -t coturn:ebpf .
+docker build -f docker/coturn/debian/Dockerfile -t coturn:ebpf .
 ```
 
 The build embeds the socket filter and installs libbpf in the runtime image.

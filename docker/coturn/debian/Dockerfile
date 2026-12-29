@@ -23,14 +23,16 @@ RUN apt-get update \
 # Build without the user database backends (SQLite, PostgreSQL, MySQL, Redis,
 # MongoDB), if `coturn_slim` is `yes`. Prometheus support stays.
 ARG coturn_slim=no
-ARG WITH_EBPF=OFF
+ARG WITH_EBPF=AUTO
 
 # Install Coturn build dependencies.
 RUN apt-get install -y --no-install-recommends --no-install-suggests \
             libevent-dev \
             libssl-dev \
             libmicrohttpd-dev \
- && if [ "${WITH_EBPF}" = ON ]; then apt-get install -y --no-install-recommends clang bpftool libbpf-dev linux-libc-dev; fi \
+ && if [ "${WITH_EBPF}" = ON ] || \
+       { [ "${WITH_EBPF}" = AUTO ] && apt-get -s install -y --no-install-recommends clang bpftool libbpf-dev linux-libc-dev >/dev/null 2>&1; }; then \
+        apt-get install -y --no-install-recommends clang bpftool libbpf-dev linux-libc-dev; fi \
  && if [ "${coturn_slim}" != 'yes' ]; then true \
  && apt-get install -y --no-install-recommends --no-install-suggests \
             libpq-dev libmariadb-dev libsqlite3-dev sqlite3 \
@@ -69,7 +71,12 @@ RUN if [ "${coturn_git_ref}" != 'HEAD' ]; then true \
 
 # Build Coturn from sources.
 RUN ebpf_flag="" \
- && if [ "${WITH_EBPF}" = ON ]; then ebpf_flag=--enable-ebpf; fi \
+ && case "${WITH_EBPF}" in \
+        AUTO) ;; \
+        ON) ebpf_flag=--enable-ebpf ;; \
+        OFF) ebpf_flag=--disable-ebpf ;; \
+        *) echo "WITH_EBPF expects AUTO, ON, or OFF" >&2; exit 1 ;; \
+    esac \
  && CFLAGS="-O3" ./configure --prefix=/usr ${ebpf_flag} \
                 --turndbdir=/var/lib/coturn \
                 --disable-rpath \
@@ -110,7 +117,6 @@ RUN chown -R nobody:nogroup /out/var/lib/coturn/
 FROM debian:${debian_ver}-slim AS runtime
 
 ARG coturn_slim=no
-ARG WITH_EBPF=OFF
 
 # Update system packages.
 RUN apt-get update \
@@ -125,7 +131,6 @@ RUN apt-get update \
             libevent-openssl-2.1-7t64 libevent-pthreads-2.1-7t64 \
             libssl3t64 \
             libmicrohttpd12t64 \
- && if [ "${WITH_EBPF}" = ON ]; then apt-get install -y --no-install-recommends libbpf1; fi \
  && if [ "${coturn_slim}" != 'yes' ]; then true \
  && apt-get install -y --no-install-recommends --no-install-suggests \
             libpq5 libmariadb3 libsqlite3-0 \
@@ -143,6 +148,7 @@ COPY --from=dist-coturn /out/ /
 
 # Allow non-root using privileged ports.
 RUN apt-get update \
+ && if ldd /usr/bin/turnserver 2>&1 | grep -q libbpf; then apt-get install -y --no-install-recommends libbpf1; fi \
  && apt-get install -y --no-install-recommends --no-install-suggests \
             libcap2-bin \
  && setcap CAP_NET_BIND_SERVICE=+ep /usr/bin/turnserver \

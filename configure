@@ -202,7 +202,7 @@ fi
 
 # Installation directory options
 
-enable_ebpf=no
+enable_ebpf=auto
 ac_prev=
 ac_dashdash=
 for ac_option
@@ -865,24 +865,48 @@ if [ "$(uname)" = "Darwin" ] && [ -z "${TURN_ALLOW_OPENSSL_MISMATCH}" ] && [ -z 
 fi
 
 ###########################
-# Test Prometheus
+# Test eBPF
 ###########################
 
-if [ "$enable_ebpf" = yes ]; then
+if [ "$enable_ebpf" != no ]; then
+    ebpf_requested=$enable_ebpf
+    enable_ebpf=no
     BPF_CLANG=${BPF_CLANG:-clang}
     BPFTOOL=${BPFTOOL:-bpftool}
-    if [ "$(uname)" != Linux ] || ! testpkg_db 'libbpf >= 1.0' ||
-       ! command -v "$BPFTOOL" >/dev/null ||
-       ! "$BPF_CLANG" -target bpf -c -x c /dev/null -o /dev/null; then
-        ${ECHO_CMD} "ERROR: --enable-ebpf requires Linux, libbpf >= 1.0, bpftool and clang with the BPF target"
+    if [ "$(uname)" = Linux ] && testpkg 'libbpf >= 1.0' &&
+       command -v "$BPF_CLANG" >/dev/null && command -v "$BPFTOOL" >/dev/null; then
+        # Clang's target triple may include a vendor absent from the multiarch include path.
+        bpf_arch=$($CC -dumpmachine | sed 's/-unknown-/-/;s/-pc-/-/')
+        BPF_CFLAGS="-I/usr/include/${bpf_arch} ${PKG_CFLAGS}"
+        bpf_probe=$(mktemp -d)
+        if [ -n "$bpf_probe" ]; then
+            if sh src/apps/relay/ebpf/build-skeleton.sh "$BPF_CLANG" "$BPFTOOL" \
+                "$bpf_probe/turn_filter.skel.h" ${BPF_CFLAGS} >"$bpf_probe/log" 2>&1; then
+                enable_ebpf=yes
+            elif [ "$ebpf_requested" = yes ]; then
+                cat "$bpf_probe/log"
+            fi
+            rm -f "$bpf_probe/turn_filter.bpf.o" "$bpf_probe/turn_filter.skel.h" \
+                "$bpf_probe/turn_filter.skel.h.tmp" "$bpf_probe/log"
+            rmdir "$bpf_probe"
+        fi
+    fi
+    if [ "$enable_ebpf" = yes ]; then
+        ${ECHO_CMD} "Building with eBPF"
+        DBCFLAGS="${DBCFLAGS} ${PKG_CFLAGS} -DTURN_HAVE_EBPF -Ibuild/obj -Isrc/apps/relay"
+        DBLIBS="${DBLIBS} ${PKG_LIBS}"
+    elif [ "$ebpf_requested" = yes ]; then
+        ${ECHO_CMD} "ERROR: --enable-ebpf requires Linux, libbpf >= 1.0, Linux UAPI headers, bpftool and clang with the BPF target"
         cleanup
         exit 1
+    else
+        ${ECHO_CMD} "Building without eBPF (platform or build dependencies unavailable)"
     fi
-    # Clang's target triple may include a vendor absent from the multiarch include path.
-    bpf_arch=$($CC -dumpmachine | sed 's/-unknown-/-/;s/-pc-/-/')
-    BPF_CFLAGS="-I/usr/include/${bpf_arch} ${PKG_CFLAGS}"
-    DBCFLAGS="${DBCFLAGS} -DTURN_HAVE_EBPF -Ibuild/obj -Isrc/apps/relay"
 fi
+
+###########################
+# Test Prometheus
+###########################
 
 if [ -z "${TURN_NO_PROMETHEUS}" ] ; then
 
@@ -1159,7 +1183,7 @@ if [ "$enable_ebpf" = yes ]; then
     ${ECHO_CMD} "BPFTOOL = ${BPFTOOL}" >> Makefile
     ${ECHO_CMD} "BPF_CFLAGS = ${BPF_CFLAGS}" >> Makefile
     ${ECHO_CMD} "EBPF_MODS = src/apps/relay/ebpf/turn_ebpf.c" >> Makefile
-    ${ECHO_CMD} "EBPF_HEADERS = src/apps/relay/ebpf/turn_ebpf.h build/obj/turn_filter.skel.h" >> Makefile
+    ${ECHO_CMD} "EBPF_HEADERS = build/obj/turn_filter.skel.h" >> Makefile
 fi
 cat Makefile.in >> Makefile
 

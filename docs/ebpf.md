@@ -9,11 +9,13 @@ relays), other processes and network interfaces alone.
 
 ## Build
 
-Both build and runtime switches default to off. On Linux, add pkg-config,
+The build enables eBPF by default on Linux when the build dependencies are
+usable. Runtime filtering defaults to off. On Linux, add pkg-config,
 libbpf development files (1.0 or newer), Linux UAPI headers, a Clang with
 the BPF target and bpftool to the usual build dependencies. For example,
 on Debian trixie install `pkg-config libbpf-dev linux-libc-dev clang bpftool`.
-Choose one build system in a clean checkout.
+Choose one build system in a clean checkout. The following commands require
+eBPF support and fail if the build prerequisites are missing.
 
 ```sh
 cmake -S . -B build -DWITH_EBPF=ON
@@ -24,6 +26,9 @@ cmake --build build --parallel --target turnserver
 ./configure --enable-ebpf
 make bin/turnserver
 ```
+
+Use `-DWITH_EBPF=OFF` or `./configure --disable-ebpf` to compile without
+eBPF. CMake uses `-DWITH_EBPF=AUTO` by default.
 
 Clang and bpftool generate a skeleton that embeds the program in turnserver.
 The runtime needs libbpf and its dependencies. It needs no compiler,
@@ -89,10 +94,12 @@ open after the switch. Verify metrics after dropping privileges.
 ## Docker
 
 From the repository root, build either image. Replace `debian` with `alpine`
-for the Alpine variant. Both images default to `WITH_EBPF=OFF`.
+for the Alpine variant. Both images default to `WITH_EBPF=AUTO` and
+include eBPF when the build packages are available and usable. Use
+`--build-arg WITH_EBPF=OFF` to omit support or `ON` to require it.
 
 ```sh
-docker build -f docker/coturn/debian/Dockerfile --build-arg WITH_EBPF=ON -t coturn:ebpf .
+docker build -f docker/coturn/debian/Dockerfile -t coturn:ebpf .
 ```
 
 To run the image tests including attachment and privilege drop, use a
@@ -177,11 +184,16 @@ Verify attachment and network reachability separately on the target host.
 
    | Metric | Interpretation |
    | --- | --- |
+   | `turn_ebpf_build_supported` | 1 if the binary includes eBPF support, regardless of kernel permissions |
    | `turn_ebpf_enabled` | 1 while attached |
    | `turn_ebpf_attached_sockets` | Number of attached listener sockets |
-   | `turn_ebpf_observe_only` | 1 for observation mode. Check enabled separately. |
+   | `turn_ebpf_observe_only` | 1 while attached in observation mode |
    | `turn_ebpf_packets_total{action,reason}` | `pass` for `stun`, `channel_data`, `dtls`. Rejections use `would_drop` or `drop` with `short_packet`, `source_port`, `invalid_stun`, `invalid_channel_data` or `unknown_protocol`. |
    | `turn_ebpf_errors_total{operation}` | Failures during `load`, `attach` or counter `read`. Check for read errors before interpreting flat counters. |
+
+   The eBPF metrics are exported whenever Prometheus is enabled. Builds
+   without eBPF report zeros. If runtime setup fails on an eBPF build,
+   the enabled gauge stays zero and the matching error counter increments.
 
 3. Exercise normal Binding, allocation, ChannelData and any DTLS flows.
    For an isolated loopback test in a capable Linux checkout, run

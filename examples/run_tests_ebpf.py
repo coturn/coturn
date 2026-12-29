@@ -94,6 +94,15 @@ def metrics(port):
                 if line.startswith("turn_ebpf_")}
 
 
+def check_inactive_metrics(port):
+    values = metrics(port)
+    for key in ("enabled", "observe_only", "attached_sockets"):
+        check(values[f"turn_ebpf_{key}"] == 0, values)
+    packets = [v for k, v in values.items() if k.startswith("turn_ebpf_packets_total")]
+    check(len(packets) == 13 and all(v == 0 for v in packets), values)
+    return values
+
+
 def exercise(args, denied, flags, mode, config=()):
     observe = mode == "observe"
     with server(args, flags, config=config) as (address, port, log), socket_on_loopback() as allowed:
@@ -115,7 +124,7 @@ def exercise(args, denied, flags, mode, config=()):
             action = "would_drop" if observe else "drop"
             for _ in range(2):
                 values = metrics(port)
-                check(values["turn_ebpf_enabled"] == 1 and values["turn_ebpf_attached_sockets"] >= 1
+                check(values["turn_ebpf_build_supported"] == 1 and values["turn_ebpf_enabled"] == 1 and values["turn_ebpf_attached_sockets"] >= 1
                       and values["turn_ebpf_observe_only"] == observe, values)
                 for reason, count in (("source_port", 2), ("short_packet", 1), ("invalid_stun", 2),
                                       ("invalid_channel_data", 1), ("unknown_protocol", 1), ("channel_data", 2)):
@@ -143,10 +152,12 @@ def main():
         first_port, second_port = (sock.getsockname()[1] for sock in denied)
         policy = [f"--ebpf-deny-source-port=1,2-3,{first_port}",
                   f"--ebpf-deny-source-port={second_port - 1}-{second_port},65535-65535"]
-        with server(args, policy) as (address, _, log):
+        with server(args, policy) as (address, port, log):
             check("eBPF: configured mode=disabled" in log and
                   "eBPF: runtime initialization skipped (disabled)" in log and binding(first, address),
                   "Filter enabled by default")
+            if args.metrics:
+                check_inactive_metrics(port)
         with server(args, policy + ["--ebpf-filter=enabled", "--rfc3489-compatibility"]) as (address, port, log):
             with socket_on_loopback() as classic:
                 check(binding(classic, address, CLASSIC), "Legacy Binding failed")
@@ -158,10 +169,11 @@ def main():
                 check(any(f"eBPF: runtime initialization failed at {stage}:" in log for stage in stages),
                       "Missing failure stage")
                 check(binding(first, address), "Fallback lost traffic")
-                if args.metrics and not unavailable:
-                    values = metrics(port)
-                    check(values["turn_ebpf_enabled"] == 0 and values["turn_ebpf_attached_sockets"] == 0, values)
-                    check(sum(v for k, v in values.items() if k.startswith("turn_ebpf_errors_total")) == 1, values)
+                if args.metrics:
+                    values = check_inactive_metrics(port)
+                    check(values["turn_ebpf_build_supported"] == int(not unavailable), values)
+                    errors = [v for k, v in values.items() if k.startswith("turn_ebpf_errors_total")]
+                    check(len(errors) == 3 and sum(errors) == int(not unavailable), values)
         if unavailable or fallback:
             with server(args, policy + ["--ebpf-filter=observe"]) as (address, _, _):
                 check(binding(first, address), "Observe fallback lost traffic")
