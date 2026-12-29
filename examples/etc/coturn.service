@@ -13,8 +13,25 @@ Type=notify
 RuntimeDirectory=turnserver
 ExecStart=/usr/bin/turnserver -c /etc/turnserver.conf
 Restart=on-failure
-InaccessibleDirectories=/home
 PrivateTmp=yes
+
+# Limit what the server can reach if it is compromised.
+# Use a drop-in to relax a setting, for example ProtectHome=no when the
+# certificates are stored in /home.
+ProtectSystem=full
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+NoNewPrivileges=yes
+# NoNewPrivileges disables file capabilities, so grant the right to listen on
+# ports below 1024 here.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 [Install]
 WantedBy=multi-user.target
