@@ -4586,9 +4586,15 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
       server->unauthenticated_401_request_cb();
     }
   }
-  /* Charge 401 replies and unsigned preallocation errors. */
-  if (err_code && !no_response && udp_socket &&
-      (err_code == 401 || (!message_integrity && !is_allocation_valid(&ss->alloc)))) {
+  /* A padded RFC 5780 Binding success can amplify an unsigned UDP request. */
+  const bool amplified_binding =
+      !err_code && method == STUN_METHOD_BINDING && is_rfc5780(server) && !message_integrity && *resp_constructed &&
+      stun_attr_get_first_covered_by_type_str(ioa_network_buffer_data(nbh), ioa_network_buffer_get_size(nbh),
+                                              STUN_ATTRIBUTE_PADDING) &&
+      ioa_network_buffer_get_size(nbh) > ioa_network_buffer_get_size(in_buffer->nbh);
+  if (!no_response && udp_socket &&
+      (amplified_binding ||
+       (err_code && (err_code == 401 || (!message_integrity && !is_allocation_valid(&ss->alloc)))))) {
     if (turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket),
                                                      err_code)) {
       no_response = 1;

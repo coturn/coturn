@@ -1789,6 +1789,18 @@ static void test_reply_ratelimit_enforce_438_is_not_a_dropped_401(void) {
   TEST_ASSERT_EQUAL_INT(0, dropped_401_reports);
 }
 
+static void test_reply_ratelimit_enforce_padded_binding_success(void) {
+  bool suppressed[REPLY_ATTEMPTS] = {0};
+  charge_replies(TURN_RATELIMIT_ENFORCE, 0, suppressed);
+
+  TEST_ASSERT_FALSE(suppressed[0]);
+  TEST_ASSERT_FALSE(suppressed[1]);
+  TEST_ASSERT_TRUE(suppressed[2]);
+  TEST_ASSERT_EQUAL_INT(0, reply_err_codes[2]);
+  TEST_ASSERT_EQUAL_INT(TURN_RATELIMIT_SUPPRESSED, reply_verdicts[2]);
+  TEST_ASSERT_EQUAL_INT(0, dropped_401_reports);
+}
+
 static void test_write_client_connection_excludes_skipped_writes(void) {
   ss.client_socket = (ioa_socket_handle)&client_socket_v4;
   test_nbh.len = 120;
@@ -2699,6 +2711,7 @@ int main(void) {
   RUN_TEST(test_reply_ratelimit_observe_sends_over_the_limit);
   RUN_TEST(test_reply_ratelimit_enforce_suppresses_over_the_limit);
   RUN_TEST(test_reply_ratelimit_enforce_438_is_not_a_dropped_401);
+  RUN_TEST(test_reply_ratelimit_enforce_padded_binding_success);
   RUN_TEST(test_write_client_connection_excludes_skipped_writes);
   RUN_TEST(test_write_client_connection_counts_sent_bytes);
   RUN_TEST(test_noauth_udp_without_allocation_is_reaped);
