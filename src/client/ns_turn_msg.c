@@ -120,54 +120,29 @@ static uint64_t fuzz_prng_next(void) {
 }
 #endif
 
+void turn_random_bytes(void *buf, size_t size) {
+#if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
+  uint8_t *out = (uint8_t *)buf;
+  while (size > 0) {
+    const uint64_t r = fuzz_prng_next();
+    const size_t n = (size < sizeof(r)) ? size : sizeof(r);
+    memcpy(out, &r, n);
+    out += n;
+    size -= n;
+  }
+#else
+  /* Not a boolean: RAND_bytes() reports failure as 0 or -1. */
+  if (RAND_bytes((unsigned char *)buf, (int)size) != 1) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "FATAL: OpenSSL cannot supply random bytes, aborting\n");
+    abort();
+  }
+#endif
+}
+
 long turn_random_number(void) {
   long ret = 0;
-#if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
-  ret = (long)fuzz_prng_next();
-#else
-  if (!RAND_bytes((unsigned char *)&ret, sizeof(ret)))
-#if defined(WINDOWS)
-    ret = rand();
-#else
-    ret = random();
-#endif
-#endif
+  turn_random_bytes(&ret, sizeof(ret));
   return ret;
-}
-
-static void generate_random_nonce(unsigned char *nonce, size_t sz) {
-#if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
-  if (nonce) {
-    for (size_t i = 0; i < sz; ++i) {
-      nonce[i] = (unsigned char)turn_random_number();
-    }
-  }
-#else
-  if (!RAND_bytes(nonce, (int)sz)) {
-    for (size_t i = 0; i < sz; ++i) {
-      nonce[i] = (unsigned char)turn_random_number();
-    }
-  }
-#endif
-}
-
-static void turn_random_tid_size(void *id) {
-  uint8_t *ar = (uint8_t *)id;
-#if defined(FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION)
-  if (ar) {
-    for (size_t i = 0; i < 3; ++i) {
-      const uint32_t r = (uint32_t)turn_random_number();
-      memcpy(ar + i * sizeof(r), &r, sizeof(r));
-    }
-  }
-#else
-  if (!RAND_bytes((unsigned char *)ar, 12)) {
-    for (size_t i = 0; i < 3; ++i) {
-      const uint32_t r = (uint32_t)turn_random_number();
-      memcpy(ar + i * sizeof(r), &r, sizeof(r));
-    }
-  }
-#endif
 }
 
 bool stun_calculate_hmac(const uint8_t *buf, size_t len, const uint8_t *key, size_t keylen, uint8_t *hmac,
@@ -451,7 +426,7 @@ static void readable_string(unsigned char *orig, unsigned char *out, size_t sz) 
 static void generate_enc_password(const char *pwd, char *result, const unsigned char *orig_salt) {
   unsigned char salt[PWD_SALT_SIZE + 1];
   if (!orig_salt) {
-    generate_random_nonce(salt, PWD_SALT_SIZE);
+    turn_random_bytes(salt, PWD_SALT_SIZE);
   } else {
     memcpy(salt, orig_salt, PWD_SALT_SIZE);
     salt[PWD_SALT_SIZE] = 0;
@@ -1476,7 +1451,7 @@ void stun_tid_message_cpy(uint8_t *buf, const stun_tid *id) {
 
 void stun_tid_generate(stun_tid *id) {
   if (id) {
-    turn_random_tid_size(id->tsx_id);
+    turn_random_bytes(id->tsx_id, sizeof(id->tsx_id));
   }
 }
 
@@ -2548,7 +2523,7 @@ static bool encode_oauth_token_gcm(const uint8_t *server_name, encoded_oauth_tok
     if (nonce0) {
       memcpy(nonce, nonce0, sizeof(nonce));
     } else {
-      generate_random_nonce(nonce, sizeof(nonce));
+      turn_random_bytes(nonce, sizeof(nonce));
     }
 
     size_t len = 0;
