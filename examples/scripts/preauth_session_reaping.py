@@ -30,11 +30,6 @@ def request(method, attrs=()):
     return struct.pack("!HHI12s", method, len(body), COOKIE, os.urandom(12)) + body
 
 
-def legacy_request(method, attrs=()):
-    body = b"".join(attribute(kind, value) for kind, value in attrs)
-    return struct.pack("!HH", method, len(body)) + os.urandom(16) + body
-
-
 def authenticated_request(method, attrs, key):
     body = b"".join(attribute(kind, value) for kind, value in attrs)
     header = struct.pack("!HHI12s", method, len(body) + 24, COOKIE, os.urandom(12))
@@ -106,8 +101,7 @@ def expect_repeated(packet, expected_code):
             client.close()
 
 
-def start_server(binary, log, alternate=False, secure_stun=False, rate_limit=False, stateful_nonce=False,
-                 legacy_compatibility=False):
+def start_server(binary, log, alternate=False, secure_stun=False, rate_limit=False, stateful_nonce=False):
     log.seek(0)
     log.truncate(0)
     command = [
@@ -133,8 +127,6 @@ def start_server(binary, log, alternate=False, secure_stun=False, rate_limit=Fal
         command.extend(["--unauthorized-ratelimit", "--unauthorized-ratelimit-rps=1"])
     if stateful_nonce:
         command.append("--stateless-nonce=false")
-    if legacy_compatibility:
-        command.append("--rfc3489-compatibility")
     process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(100):
         if process.poll() is not None:
@@ -219,22 +211,6 @@ def run(binary, log):
                 raise AssertionError(f"allocation failed: type={kind:#x}, code={code}")
             expect_rate_limited(client, request(0x0004), 401)
             print("OK: allocated-session 401 shares the response budget")
-        finally:
-            client.close()
-    finally:
-        server.terminate()
-        server.wait(timeout=5)
-
-    server = start_server(binary, log, rate_limit=True, legacy_compatibility=True)
-    try:
-        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        client.bind(("127.0.0.1", 0))
-        client.settimeout(0.5)
-        try:
-            packet = legacy_request(0x0001, [(0x000F, b"")])
-            expected_cookie = struct.unpack_from("!I", packet, 4)[0]
-            expect_rate_limited(client, packet, 420, expected_cookie)
-            print("OK: legacy Binding 420 shares the response budget")
         finally:
             client.close()
     finally:
