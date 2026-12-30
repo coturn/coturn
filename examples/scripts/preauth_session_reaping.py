@@ -234,6 +234,22 @@ def run(binary, log):
 
     server = start_server(binary, log, secure_stun=True)
     try:
+        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        client.bind(("127.0.0.1", 0))
+        client.settimeout(1)
+        try:
+            _, code, challenge = exchange(client, request(0x0001))
+            if code != 401 or REALM not in challenge or NONCE not in challenge:
+                raise AssertionError("missing secure Binding challenge")
+            key = hashlib.md5(b"testuser:" + challenge[REALM] + b":testpass").digest()
+            attrs = [(USERNAME, b"testuser"), (REALM, challenge[REALM]),
+                     (NONCE, challenge[NONCE]), (0x0024, struct.pack("!I", 1))]
+            kind, code, _ = exchange(client, authenticated_request(0x0001, attrs, key))
+            if kind != 0x0101 or code:
+                raise AssertionError(f"secure Binding failed: type={kind:#x}, code={code}")
+            print("OK: authenticated secure Binding accepts modern attributes")
+        finally:
+            client.close()
         expect_repeated(request(0x0001, [(MESSAGE_INTEGRITY, b"\0" * 20)]), 400)
         print("OK: secure-stun Binding without REALM releases admission after 400")
     finally:

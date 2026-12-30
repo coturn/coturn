@@ -3204,6 +3204,7 @@ static int handle_turn_binding(turn_turnserver *server, ts_ur_super_session *ss,
   while (sar && (!(*err_code)) && (*ua_num < MAX_NUMBER_OF_UNKNOWN_ATTRS)) {
     const int attr_type = stun_attr_get_type(sar);
     switch (attr_type) {
+      SKIP_ATTRIBUTES;
     case STUN_ATTRIBUTE_CHANGE_REQUEST:
       /*
        * This fix allows the client program from the Stuntman source to make STUN binding requests
