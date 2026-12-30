@@ -4685,14 +4685,19 @@ static void openssl_load_certificates(void) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "ERROR: TLS is not supported.\n");
 #else
     set_ctx(&turn_params.tls_ctx, "TLS", TLS_server_method());
+    int tls_min_version = TLS1_2_VERSION;
     if (turn_params.enable_tlsv1) {
-      SSL_CTX_set_min_proto_version(turn_params.tls_ctx, TLS1_VERSION);
+      tls_min_version = TLS1_VERSION;
     }
     if (turn_params.enable_tlsv1_1) {
-      SSL_CTX_set_min_proto_version(turn_params.tls_ctx, TLS1_1_VERSION);
+      tls_min_version = TLS1_1_VERSION;
     }
     if (turn_params.no_tlsv1_2) {
-      SSL_CTX_set_min_proto_version(turn_params.tls_ctx, TLS1_3_VERSION);
+      tls_min_version = TLS1_3_VERSION;
+    }
+    if (SSL_CTX_set_min_proto_version(turn_params.tls_ctx, tls_min_version) != 1) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot set minimum TLS protocol version\n");
+      exit(-1);
     }
     TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "TLS cipher suite: %s\n", turn_params.cipher_list);
 #endif
@@ -4703,8 +4708,9 @@ static void openssl_load_certificates(void) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "ERROR: DTLS is not supported.\n");
 #else
     set_ctx(&turn_params.dtls_ctx, "DTLS", DTLS_server_method());
-    if (turn_params.no_tlsv1_2) {
-      SSL_CTX_set_max_proto_version(turn_params.dtls_ctx, DTLS1_VERSION);
+    if (SSL_CTX_set_min_proto_version(turn_params.dtls_ctx, DTLS1_2_VERSION) != 1) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot set minimum DTLS protocol version\n");
+      exit(-1);
     }
     setup_dtls_callbacks(turn_params.dtls_ctx);
     TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "DTLS cipher suite: %s\n", turn_params.cipher_list);
