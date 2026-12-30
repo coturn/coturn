@@ -206,6 +206,7 @@ int adminuser(uint8_t *user, uint8_t *realm, uint8_t *pwd, uint8_t *secret, uint
 int add_db_host_to_deny_list(const char *host, ip_range_list_t *list);
 int add_ip_list_range(const char *range, const char *realm, ip_range_list_t *list);
 int check_ip_list_range(const char *range);
+int check_new_ip_list_range(const char *range);
 ip_range_list_t *get_ip_list(const char *kind);
 void ip_list_free(ip_range_list_t *l);
 

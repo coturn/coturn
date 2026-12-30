@@ -3392,7 +3392,7 @@ static void handle_update_request(ioa_socket_handle s, struct http_request *hr) 
       if (eip && eip[0]) {
         char *ip = evhttp_decode_uri(eip);
 
-        if (check_ip_list_range(ip) < 0) {
+        if (check_new_ip_list_range(ip) < 0) {
           TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Wrong address range format: %s\n", ip);
         } else {
 
