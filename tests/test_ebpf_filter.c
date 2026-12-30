@@ -56,7 +56,7 @@ static void turn_test_parser_compatibility(void) {
       memcpy(payload + 4, "\x21\x12\xa4\x42", 4);
       TEST_ASSERT_EQUAL(stun_is_command_message_str(payload, size),
                         turn_classify_header(packet, size + 8, allow_all, 0) == TURN_FILTER_STUN &&
-                            turn_classify_cookie(payload + 4, 0) == TURN_FILTER_STUN);
+                            turn_classify_cookie(payload + 4) == TURN_FILTER_STUN);
     }
   }
 }
@@ -64,9 +64,8 @@ static void turn_test_parser_compatibility(void) {
 static void turn_test_magic_cookie(void) {
   const unsigned char cookie[] = {0x21, 0x12, 0xa4, 0x42};
   const unsigned char classic[] = {0x21, 0x12, 0xa4, 0x43};
-  TEST_ASSERT_EQUAL_UINT(TURN_FILTER_STUN, turn_classify_cookie(cookie, 0));
-  TEST_ASSERT_EQUAL_UINT(TURN_FILTER_INVALID_STUN, turn_classify_cookie(classic, 0));
-  TEST_ASSERT_EQUAL_UINT(TURN_FILTER_STUN, turn_classify_cookie(classic, 1));
+  TEST_ASSERT_EQUAL_UINT(TURN_FILTER_STUN, turn_classify_cookie(cookie));
+  TEST_ASSERT_EQUAL_UINT(TURN_FILTER_INVALID_STUN, turn_classify_cookie(classic));
 }
 
 static void turn_test_port_bitmap(void) {

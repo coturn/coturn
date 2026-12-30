@@ -6,7 +6,6 @@
 
 const volatile __u8 turn_deny_ports[8192];
 const volatile __u8 turn_dtls;
-const volatile __u8 turn_legacy;
 const volatile __u8 turn_observe;
 
 struct {
@@ -30,7 +29,7 @@ static __always_inline __u32 turn_classify(struct __sk_buff *skb) {
   if (bpf_skb_load_bytes(skb, sizeof(header), cookie, sizeof(cookie)) < 0) {
     return TURN_FILTER_INVALID_STUN;
   }
-  return turn_classify_cookie(cookie, turn_legacy);
+  return turn_classify_cookie(cookie);
 }
 
 SEC("socket")

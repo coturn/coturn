@@ -58,7 +58,6 @@ void turn_ebpf_init(void) {
   } else {
     turn_skel->rodata->turn_observe = turn_stats.observe_only;
     turn_skel->rodata->turn_dtls = turn_params.dtls;
-    turn_skel->rodata->turn_legacy = false;
     memcpy(turn_skel->rodata->turn_deny_ports, turn_params.ebpf_deny_source_ports,
            sizeof(turn_skel->rodata->turn_deny_ports));
     int error = turn_filter_bpf__load(turn_skel);

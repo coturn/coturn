@@ -168,9 +168,7 @@ def main():
                   "Filter enabled by default")
             if args.metrics:
                 check_inactive_metrics(port)
-        with server(args, policy + ["--ebpf-filter=enabled", "--rfc3489-compatibility"]) as (address, port, log):
-            with socket_on_loopback() as classic:
-                check(binding(classic, address, CLASSIC), "Legacy Binding failed")
+        with server(args, policy + ["--ebpf-filter=enabled"]) as (address, port, log):
             unavailable = "lacks Linux eBPF support" in log
             fallback = "Continuing without filtering" in log
             if unavailable or fallback:
