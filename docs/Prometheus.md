@@ -92,8 +92,8 @@ then, for example after a mobility close).
 
 | Label | Values | Meaning |
 |---|---|---|
-| `type` | `UDP`, `TCP`, `TLS/TCP`, `DTLS`, `SCTP`, … | Client socket type, including TLS. |
-| `protocol` | `tcp`, `udp`, `sctp`, `unknown` | L4 protocol. TLS is `tcp` and DTLS is `udp`. |
+| `type` | `UDP`, `TCP`, `TLS/TCP`, `DTLS`, … | Client socket type, including TLS. |
+| `protocol` | `tcp`, `udp`, `unknown` | L4 protocol. TLS is `tcp` and DTLS is `udp`. |
 | `family` | `ipv4`, `ipv6`, `unknown` | Address family of the client socket. |
 
 ```

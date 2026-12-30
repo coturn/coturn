@@ -67,7 +67,6 @@ In shell number 3, run secure test client application:
  (or ./scripts/longtermsecure/secure_tcp_client.sh)
  (or ./scripts/longtermsecure/secure_tls_client.sh)
  (or ./scripts/longtermsecure/secure_dtls_client.sh)
- (or ./scripts/longtermsecure/secure_sctp_client.sh)
  (or ./scripts/longtermsecure/secure_udp_c2c.sh for "peerless" 
 client-to-client communications)
 

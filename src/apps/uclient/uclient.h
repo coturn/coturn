@@ -117,7 +117,6 @@ extern int clmessage_length;
 extern bool do_not_use_channel;
 extern int clnet_verbose;
 extern bool use_tcp;
-extern bool use_sctp;
 extern bool use_secure;
 extern char cert_file[1025];
 extern char pkey_file[1025];

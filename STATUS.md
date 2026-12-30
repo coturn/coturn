@@ -127,7 +127,6 @@ supported in the client library).
 
 53) SHA384 and SHA512 support added (experimental).
 
-54) native SCTP experimental support.
 
 55) Multi-tenant implementation based upon third-party authorization
 (oAuth).

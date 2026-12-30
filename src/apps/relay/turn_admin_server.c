@@ -460,7 +460,7 @@ static bool print_session(ur_map_key_type key, ur_map_value_type value, void *ar
       const char *pn = csarg->pname;
       if (pn[0]) {
         if (!strcmp(pn, "TLS") || !strcmp(pn, "tls") || !strcmp(pn, "Tls")) {
-          if ((tsi->client_protocol != TLS_SOCKET) && (tsi->client_protocol != TLS_SCTP_SOCKET)) {
+          if ((tsi->client_protocol != TLS_SOCKET)) {
             return false;
           }
         } else if (!strcmp(pn, "DTLS") || !strcmp(pn, "dtls") || !strcmp(pn, "Dtls")) {
@@ -468,7 +468,7 @@ static bool print_session(ur_map_key_type key, ur_map_value_type value, void *ar
             return false;
           }
         } else if (!strcmp(pn, "TCP") || !strcmp(pn, "tcp") || !strcmp(pn, "Tcp")) {
-          if ((tsi->client_protocol != TCP_SOCKET) && (tsi->client_protocol != SCTP_SOCKET)) {
+          if ((tsi->client_protocol != TCP_SOCKET)) {
             return false;
           }
         } else if (!strcmp(pn, "UDP") || !strcmp(pn, "udp") || !strcmp(pn, "Udp")) {
@@ -2434,7 +2434,7 @@ static bool https_print_session(ur_map_key_type key, ur_map_value_type value, vo
       const char *pn = csarg->client_protocol;
       if (pn[0]) {
         if (!strcmp(pn, "TLS") || !strcmp(pn, "tls") || !strcmp(pn, "Tls")) {
-          if ((tsi->client_protocol != TLS_SOCKET) && (tsi->client_protocol != TLS_SCTP_SOCKET)) {
+          if ((tsi->client_protocol != TLS_SOCKET)) {
             return false;
           }
         } else if (!strcmp(pn, "DTLS") || !strcmp(pn, "dtls") || !strcmp(pn, "Dtls")) {
@@ -2442,7 +2442,7 @@ static bool https_print_session(ur_map_key_type key, ur_map_value_type value, vo
             return false;
           }
         } else if (!strcmp(pn, "TCP") || !strcmp(pn, "tcp") || !strcmp(pn, "Tcp")) {
-          if ((tsi->client_protocol != TCP_SOCKET) && (tsi->client_protocol != SCTP_SOCKET)) {
+          if ((tsi->client_protocol != TCP_SOCKET)) {
             return false;
           }
         } else if (!strcmp(pn, "UDP") || !strcmp(pn, "udp") || !strcmp(pn, "Udp")) {

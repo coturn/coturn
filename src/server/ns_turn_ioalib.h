@@ -115,11 +115,8 @@ enum _SOCKET_TYPE {
   TCP_SOCKET = 6,
   UDP_SOCKET = 17,
   TLS_SOCKET = 56,
-  SCTP_SOCKET = 132,
-  TLS_SCTP_SOCKET = 133,
   DTLS_SOCKET = 250,
   TCP_SOCKET_PROXY = 253,
-  TENTATIVE_SCTP_SOCKET = 254,
   TENTATIVE_TCP_SOCKET = 255
 };
 
@@ -280,7 +277,6 @@ int get_ioa_socket_from_reservation(ioa_engine_handle e, uint64_t in_reservation
 int get_ioa_socket_address_family(ioa_socket_handle s);
 int is_stream_socket(int st);
 int is_tcp_socket(int st);
-int is_sctp_socket(int st);
 const char *socket_type_name(SOCKET_TYPE st);
 const char *get_ioa_socket_cipher(ioa_socket_handle s);
 const char *get_ioa_socket_ssl_method(ioa_socket_handle s);
