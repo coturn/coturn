@@ -175,13 +175,19 @@ run_uclient() {
     # Match the periodic progress line too, not only the final-summary line: a
     # client the timeout had to kill never prints the summary, but a periodic
     # line already carries the full byte counts once the round trip has completed.
-    if grep -q "tot_send_bytes ~ 1000, tot_recv_bytes ~ 1000" "$UCLIENT_LOG"; then
-        echo OK
-    else
+    if ! grep -q "tot_send_bytes ~ 1000, tot_recv_bytes ~ 1000" "$UCLIENT_LOG"; then
         echo FAIL
         diagnose_failure "$label"
         exit 1
     fi
+    # Loopback sends do not fail, so a non-zero drop count in the summary means
+    # uclient lost one of its own requests (e.g. the final lifetime-0 Refresh).
+    if grep -qE "total send dropped [1-9]" "$UCLIENT_LOG"; then
+        echo "FAIL: uclient dropped sends"
+        diagnose_failure "$label"
+        exit 1
+    fi
+    echo OK
 }
 
 # Legacy single-threaded uclient (no -K, no --sender-threads).
