@@ -80,10 +80,6 @@
 #include <locale.h>
 #include <signal.h>
 
-#if !defined(TURN_NO_SCTP) && defined(TURN_SCTP_INCLUDE)
-#include TURN_SCTP_INCLUDE
-#endif
-
 /************************/
 
 int IS_TURN_SERVER = 0;
@@ -215,20 +211,6 @@ int socket_set_reusable(evutil_socket_t fd, int flag, SOCKET_TYPE st) {
         TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "SO_REUSEADDR: %s\n", strerror(errno));
       }
     }
-#endif
-
-#if !defined(TURN_NO_SCTP)
-#if defined(SCTP_REUSE_PORT)
-    if (use_reuseaddr) {
-      if (is_sctp_socket(st)) {
-        int on = flag;
-        int ret = setsockopt(fd, IPPROTO_SCTP, SCTP_REUSE_PORT, (const void *)&on, (socklen_t)sizeof(on));
-        if (ret < 0) {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "SCTP_REUSE_PORT: %s\n", strerror(errno));
-        }
-      }
-    }
-#endif
 #endif
 
 #if defined(SO_REUSEPORT)
@@ -509,9 +491,6 @@ int is_stream_socket(int st) {
   case TCP_SOCKET_PROXY:
   case TLS_SOCKET:
   case TENTATIVE_TCP_SOCKET:
-  case SCTP_SOCKET:
-  case TLS_SCTP_SOCKET:
-  case TENTATIVE_SCTP_SOCKET:
     return 1;
   default:;
   }
@@ -529,35 +508,18 @@ int is_tcp_socket(int st) {
   return 0;
 }
 
-int is_sctp_socket(int st) {
-  switch (st) {
-  case SCTP_SOCKET:
-  case TLS_SCTP_SOCKET:
-  case TENTATIVE_SCTP_SOCKET:
-    return 1;
-  default:;
-  }
-  return 0;
-}
-
 const char *socket_type_name(SOCKET_TYPE st) {
   switch (st) {
   case TCP_SOCKET:
     return "TCP";
-  case SCTP_SOCKET:
-    return "SCTP";
   case UDP_SOCKET:
     return "UDP";
   case TLS_SOCKET:
     return "TLS/TCP";
-  case TLS_SCTP_SOCKET:
-    return "TLS/SCTP";
   case DTLS_SOCKET:
     return "DTLS";
   case TENTATIVE_TCP_SOCKET:
     return "TLS/TCP ?";
-  case TENTATIVE_SCTP_SOCKET:
-    return "TLS/SCTP ?";
   default:;
   };
   return "UNKNOWN";

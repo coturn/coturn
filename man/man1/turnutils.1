@@ -95,15 +95,10 @@ Flags:
 Use TCP for communications between client and TURN server (default is UDP).
 .TP
 .B
-\fB\-b\fP
-Use SCTP for communications between client and TURN server (default is UDP).
-.TP
-.B
 \fB\-T\fP
 Use TCP for the relay transport (default \- UDP). Implies options \-t, \-y, \-c,
-and ignores flags and options \-s, \-e, \-r and \-g. Can be used together
+and ignores flags and options \-s, \-e, \-r and \-g.
 .RE
-with \-b.
 
 .RS
 .TP
@@ -113,7 +108,7 @@ Passive TCP (RFC6062 with active peer). Implies \-T.
 .TP
 .B
 \fB\-S\fP
-Secure SSL connection: SSL/TLS for TCP, DTLS for UDP, TLS/SCTP for SCTP.
+Secure SSL connection: SSL/TLS for TCP, DTLS for UDP.
 .TP
 .B
 \fB\-U\fP

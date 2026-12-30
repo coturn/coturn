@@ -236,7 +236,6 @@ else()
         "(or set MicroHTTPD_ROOT). See docs/Prometheus.md")
 endif()
 
-list(APPEND turnserver_DEFINED TURN_NO_SCTP)
 
 message("turnserver_LIBS:${turnserver_LIBS}")
 

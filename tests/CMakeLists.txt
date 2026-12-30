@@ -68,7 +68,7 @@ target_include_directories(test_convert_key PRIVATE
     ../src/client)
 target_compile_definitions(test_convert_key PRIVATE
     TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_SQLITE TURN_NO_PROMETHEUS
-    TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+    TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
     _FILE_OFFSET_BITS=64)
 target_link_libraries(test_convert_key PRIVATE turnclient unity)
 add_test(NAME test_convert_key COMMAND test_convert_key)
@@ -104,7 +104,7 @@ target_include_directories(test_alt_server_list PRIVATE
     ${LIBEVENT_INCLUDE_DIRS})
 target_compile_definitions(test_alt_server_list PRIVATE
     TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_PROMETHEUS
-    TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+    TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
     _FILE_OFFSET_BITS=64)
 # The #1988 bug left the list mutex locked; if it regresses, the follow-up
 # add_alt_server blocks forever, so fail by timeout instead of hanging ctest.
@@ -125,7 +125,7 @@ if(OPENSSL_FOUND AND LIBEVENT_FOUND)
         ${LIBEVENT_INCLUDE_DIRS})
     target_compile_definitions(test_dtls_listener_uaf PRIVATE
         TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_PROMETHEUS
-        TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+        TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
         _FILE_OFFSET_BITS=64)
     target_link_directories(test_dtls_listener_uaf PRIVATE ${LIBEVENT_LIBRARY_DIRS})
     target_link_libraries(test_dtls_listener_uaf PRIVATE
@@ -157,7 +157,7 @@ target_include_directories(test_turn_server_send PRIVATE
     ${LIBEVENT_INCLUDE_DIRS})
 target_compile_definitions(test_turn_server_send PRIVATE
     TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_PROMETHEUS
-    TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+    TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
     _FILE_OFFSET_BITS=64)
 
 # Relay port-allocator counter-wrap regression test (#1649). The allocator's
@@ -176,7 +176,7 @@ target_include_directories(test_turn_ports PRIVATE
     ${LIBEVENT_INCLUDE_DIRS})
 target_compile_definitions(test_turn_ports PRIVATE
     TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_PROMETHEUS
-    TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+    TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
     _FILE_OFFSET_BITS=64)
 
 # detach_ioa_socket() TTL/TOS cache: a new fd must keep set_socket_options()
@@ -201,7 +201,7 @@ if(OPENSSL_FOUND AND LIBEVENT_FOUND)
         ${LIBEVENT_INCLUDE_DIRS})
     target_compile_definitions(test_detach_socket_ttl PRIVATE
         TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_PROMETHEUS
-        TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+        TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
         _FILE_OFFSET_BITS=64)
     target_link_directories(test_detach_socket_ttl PRIVATE ${LIBEVENT_LIBRARY_DIRS})
     target_link_libraries(test_detach_socket_ttl PRIVATE
@@ -220,7 +220,7 @@ if(OPENSSL_FOUND AND LIBEVENT_FOUND)
         ${OPENSSL_INCLUDE_DIR} ${LIBEVENT_INCLUDE_DIRS})
     target_compile_definitions(test_ioa_timer PRIVATE
         TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_PROMETHEUS
-        TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+        TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
         _FILE_OFFSET_BITS=64
         event_new=test_event_new event_add=test_event_add event_free=test_event_free)
     target_link_directories(test_ioa_timer PRIVATE ${LIBEVENT_LIBRARY_DIRS})
@@ -244,7 +244,7 @@ if(OPENSSL_FOUND AND LIBEVENT_FOUND)
         ${OPENSSL_INCLUDE_DIR} ${LIBEVENT_INCLUDE_DIRS})
     target_compile_definitions(test_session_traffic PRIVATE
         TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_PROMETHEUS
-        TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS
+        TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS
         _FILE_OFFSET_BITS=64)
     target_link_directories(test_session_traffic PRIVATE ${LIBEVENT_LIBRARY_DIRS})
     target_link_libraries(test_session_traffic PRIVATE
@@ -271,7 +271,7 @@ if(SQLite_FOUND)
         ${LIBEVENT_INCLUDE_DIRS})
     target_compile_definitions(test_sqlite_dbd PRIVATE
         TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PQ TURN_NO_PROMETHEUS
-        TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+        TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
         _FILE_OFFSET_BITS=64)
     target_link_libraries(test_sqlite_dbd PRIVATE turnclient unity SQLite::sqlite)
     add_test(NAME test_sqlite_dbd COMMAND test_sqlite_dbd)
@@ -306,7 +306,7 @@ if(LIBPQ_INCLUDE_DIR)
     # NB: TURN_NO_PQ is intentionally NOT defined, so the driver body compiles.
     target_compile_definitions(test_pgsql_dbd PRIVATE
         TURN_NO_MONGO TURN_NO_MYSQL TURN_NO_PROMETHEUS
-        TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+        TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
         _FILE_OFFSET_BITS=64)
     target_link_libraries(test_pgsql_dbd PRIVATE turnclient unity)
     add_test(NAME test_pgsql_dbd COMMAND test_pgsql_dbd)
@@ -343,7 +343,7 @@ if(MYSQL_INCLUDE_DIR)
     # NB: TURN_NO_MYSQL is intentionally NOT defined, so the driver body compiles.
     target_compile_definitions(test_mysql_dbd PRIVATE
         TURN_NO_MONGO TURN_NO_PQ TURN_NO_PROMETHEUS
-        TURN_NO_SCTP TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
+        TURN_NO_SYSTEMD TURN_NO_THREAD_BARRIERS TURN_NO_HIREDIS
         _FILE_OFFSET_BITS=64)
     target_link_libraries(test_mysql_dbd PRIVATE turnclient unity)
     if(OPENSSL_FOUND)
