@@ -514,7 +514,7 @@ static bool udp_stateless_binding_fast_path(dtls_listener_relay_server_type *ser
       }
       response_port = true;
       break;
-    case OLD_STUN_ATTRIBUTE_RESPONSE_ADDRESS:
+    case OLD_STUN_ATTRIBUTE_PASSWORD:
     case STUN_ATTRIBUTE_OAUTH_ACCESS_TOKEN:
     case STUN_ATTRIBUTE_PRIORITY:
     case STUN_ATTRIBUTE_FINGERPRINT:

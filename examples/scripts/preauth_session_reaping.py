@@ -243,7 +243,8 @@ def run(binary, log):
                 raise AssertionError("missing secure Binding challenge")
             key = hashlib.md5(b"testuser:" + challenge[REALM] + b":testpass").digest()
             attrs = [(USERNAME, b"testuser"), (REALM, challenge[REALM]),
-                     (NONCE, challenge[NONCE]), (0x0024, struct.pack("!I", 1))]
+                     (NONCE, challenge[NONCE]), (0x0024, struct.pack("!I", 1)),
+                     (0x0007, b"ignored")]
             kind, code, _ = exchange(client, authenticated_request(0x0001, attrs, key))
             if kind != 0x0101 or code:
                 raise AssertionError(f"secure Binding failed: type={kind:#x}, code={code}")
