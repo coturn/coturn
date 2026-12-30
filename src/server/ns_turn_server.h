@@ -220,9 +220,6 @@ struct _turn_turnserver {
      0x5000-0x7FFF, which RFC 8656 reserves for multiplexing (RFC 7983) */
   bool *rfc5766_channel_numbers;
 
-  /* DEPRECATED: handle obsolete RFC 3489 ("classic" STUN) Binding Requests, which carry no magic
-   * cookie. Scheduled for removal in the next major release. */
-
   /* Return an HTTP 400 response to HTTP connections made to ports not
      otherwise handling HTTP. */
   bool *respond_http_unsupported;

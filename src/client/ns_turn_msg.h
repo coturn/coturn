@@ -105,19 +105,14 @@ int stun_get_message_len_str(uint8_t *buf, size_t len, int padding, size_t *app_
 
 void stun_init_buffer_str(uint8_t *buf, size_t *len);
 void stun_init_command_str(uint16_t message_type, uint8_t *buf, size_t *len);
-void old_stun_init_command_str(uint16_t message_type, uint8_t *buf, size_t *len, uint32_t cookie);
 void stun_init_request_str(uint16_t method, uint8_t *buf, size_t *len);
 void stun_init_indication_str(uint16_t method, uint8_t *buf, size_t *len);
 void stun_init_success_response_str(uint16_t method, uint8_t *buf, size_t *len, stun_tid *id);
-void old_stun_init_success_response_str(uint16_t method, uint8_t *buf, size_t *len, stun_tid *id, uint32_t cookie);
 void stun_init_error_response_str(uint16_t method, uint8_t *buf, size_t *len, uint16_t error_code,
                                   const uint8_t *reason, stun_tid *id, bool include_reason_string);
-void old_stun_init_error_response_str(uint16_t method, uint8_t *buf, size_t *len, uint16_t error_code,
-                                      const uint8_t *reason, stun_tid *id, uint32_t cookie, bool include_reason_string);
 bool stun_init_channel_message_str(uint16_t chnumber, uint8_t *buf, size_t *len, int length, bool do_padding);
 
 bool stun_is_command_message_str(const uint8_t *buf, size_t blen);
-bool old_stun_is_command_message_str(const uint8_t *buf, size_t blen, uint32_t *cookie);
 bool stun_is_command_message_full_check_str(const uint8_t *buf, size_t blen, bool must_check_fingerprint,
                                             bool *fingerprint_present);
 bool stun_is_request_str(const uint8_t *buf, size_t len);
@@ -135,8 +130,8 @@ bool is_channel_msg_str(const uint8_t *buf, size_t blen);
 
 void stun_set_binding_request_str(uint8_t *buf, size_t *len);
 bool stun_set_binding_response_str(uint8_t *buf, size_t *len, stun_tid *tid, const ioa_addr *reflexive_addr,
-                                   int error_code, const uint8_t *reason, uint32_t cookie, bool old_stun,
-                                   bool stun_backward_compatibility, bool include_reason_string);
+                                   int error_code, const uint8_t *reason, bool stun_backward_compatibility,
+                                   bool include_reason_string);
 bool stun_is_binding_request_str(const uint8_t *buf, size_t len, size_t offset);
 bool stun_is_binding_response_str(const uint8_t *buf, size_t len);
 

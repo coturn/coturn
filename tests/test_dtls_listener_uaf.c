@@ -156,7 +156,7 @@ static void test_child_creation_failure_rolls_back_reservation(void) {
   sm.m.sm.s = &parent;
   fail_child_creation = 1;
 
-  TEST_ASSERT_EQUAL_INT(-1, handle_udp_packet(&listener, &sm, &eng, &ts, UDP_PACKET_CLASS_OLD_STUN));
+  TEST_ASSERT_EQUAL_INT(-1, handle_udp_packet(&listener, &sm, &eng, &ts, UDP_PACKET_CLASS_DTLS_OTHER));
   TEST_ASSERT_FALSE(session_opened);
   TEST_ASSERT_NULL(guarded_socket);
   TEST_ASSERT_EQUAL_UINT32(0, turn_udp_pending_count());
@@ -189,7 +189,7 @@ static void test_new_socket_not_used_after_session_open(void) {
    * slot is returned, the very same endpoint should be accepted. */
   uint32_t slot = turn_udp_pending_reserve(&sm.m.sm.nd.src_addr, 1, 1);
   TEST_ASSERT_NOT_EQUAL(0, slot);
-  TEST_ASSERT_EQUAL_INT(0, handle_udp_packet(&listener, &sm, eng, ts, UDP_PACKET_CLASS_OLD_STUN));
+  TEST_ASSERT_EQUAL_INT(0, handle_udp_packet(&listener, &sm, eng, ts, UDP_PACKET_CLASS_DTLS_OTHER));
   TEST_ASSERT_NULL(guarded_socket);
   TEST_ASSERT_FALSE(session_opened);
   turn_udp_pending_release(&slot);
@@ -201,10 +201,10 @@ static void test_new_socket_not_used_after_session_open(void) {
 
   jumped = sigsetjmp(fault_jmp, 1);
   if (!jumped) {
-    /* OLD_STUN skips both listener fast paths, so this still creates a child
+    /* DTLS_OTHER skips both listener fast paths, so this still creates a child
      * socket and opens a session: the same tail a STUN Allocate with
      * MESSAGE-INTEGRITY takes after the fast path declines it. */
-    rc = handle_udp_packet(&listener, &sm, eng, ts, UDP_PACKET_CLASS_OLD_STUN);
+    rc = handle_udp_packet(&listener, &sm, eng, ts, UDP_PACKET_CLASS_DTLS_OTHER);
   }
 
   sigaction(SIGSEGV, &old_segv, NULL);

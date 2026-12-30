@@ -735,8 +735,7 @@ For secure UDP connections, we support DTLS version 1.
 Alternative listening port for UDP and TCP listeners;
 default (or zero) value means "listening port plus one".
 .RE
-This is needed for STUN CHANGE_REQUEST \- in RFC 5780 sense
-or in old RFC 3489 sense \- for NAT behavior discovery). The TURN Server
+This is needed for RFC 5780 STUN CHANGE_REQUEST for NAT behavior discovery. The TURN Server
 supports CHANGE_REQUEST only if it is started with more than one
 listening IP address of the same family (IPv4 or IPv6). The CHANGE_REQUEST
 is only supported by UDP protocol, other protocols are listening
@@ -818,7 +817,7 @@ must be always mapped to the same 'external' port 12345).
 In more complex case when more than one IP address is involved,
 that option must be used several times, each entry must
 have form "\-X <public\-ip/private\-ip>", to map all involved addresses.
-CHANGE_REQUEST (RFC5780 or RFC3489) NAT discovery STUN functionality will work
+CHANGE_REQUEST (RFC5780) NAT discovery STUN functionality will work
 correctly, if the addresses are mapped properly, even when the TURN server itself
 is behind A NAT.
 By default, this value is empty, and no address mapping is used.
@@ -1725,7 +1724,6 @@ it would affect the performance.
 
 .SH STANDARDS
 
-obsolete STUN RFC 3489
 .PP
 new STUN RFC 5389
 .SH TURN RFC 5766

@@ -241,7 +241,7 @@ void stun_set_binding_request(stun_buffer *buf) { stun_set_binding_request_str(b
 
 bool stun_set_binding_response(stun_buffer *buf, stun_tid *tid, const ioa_addr *reflexive_addr, int error_code,
                                const uint8_t *reason, bool include_reason_string) {
-  return stun_set_binding_response_str(buf->buf, &(buf->len), tid, reflexive_addr, error_code, reason, 0, false, true,
+  return stun_set_binding_response_str(buf->buf, &(buf->len), tid, reflexive_addr, error_code, reason, true,
                                        include_reason_string);
 }
 

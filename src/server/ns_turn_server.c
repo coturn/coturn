@@ -3204,7 +3204,7 @@ static int handle_turn_binding(turn_turnserver *server, ts_ur_super_session *ss,
   while (sar && (!(*err_code)) && (*ua_num < MAX_NUMBER_OF_UNKNOWN_ATTRS)) {
     const int attr_type = stun_attr_get_type(sar);
     switch (attr_type) {
-    case OLD_STUN_ATTRIBUTE_PASSWORD:
+    case TURN_STUN_ATTRIBUTE_PASSWORD:
       SKIP_ATTRIBUTES;
     case STUN_ATTRIBUTE_CHANGE_REQUEST:
       /*
@@ -3280,7 +3280,7 @@ static int handle_turn_binding(turn_turnserver *server, ts_ur_super_session *ss,
 
     size_t len = ioa_network_buffer_get_size(nbh);
     if (stun_set_binding_response_str(ioa_network_buffer_data(nbh), &len, tid,
-                                      get_remote_addr_from_ioa_socket(ss->client_socket), 0, NULL, 0, false,
+                                      get_remote_addr_from_ioa_socket(ss->client_socket), 0, NULL,
                                       *server->stun_backward_compatibility, server->include_reason_string)) {
 
       addr_cpy(response_origin, get_local_addr_from_ioa_socket(ss->client_socket));
