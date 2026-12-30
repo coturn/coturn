@@ -6,19 +6,22 @@ import socket
 import sys
 import time
 
-from stateless_binding_probe import A_PADDING, BINDING_SUCCESS, get, make, parse
+from stateless_binding_probe import A_CHANGE_REQUEST, A_PADDING, BINDING_SUCCESS, get, make, parse
 
 
-def main(host, port):
+def main(host, port, change_origin):
     count = 40
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("127.0.0.1", 0))
     request_ids = {os.urandom(12) for _ in range(count)}
     if len(request_ids) != count:
         raise RuntimeError("duplicate transaction ID")
-    request = None
+    attrs = [(A_PADDING, b"")]
+    if change_origin:
+        attrs.append((A_CHANGE_REQUEST, b"\0\0\0\x04"))
+    request = make(attrs)
     for tid in request_ids:
-        request = make([(A_PADDING, b"")], tid=tid)
+        request = make(attrs, tid=tid)
         sock.sendto(request, (host, port))
 
     replies = set()
@@ -26,7 +29,7 @@ def main(host, port):
     while time.monotonic() < deadline:
         sock.settimeout(max(0.001, deadline - time.monotonic()))
         try:
-            data, _ = sock.recvfrom(4096)
+            data, source = sock.recvfrom(4096)
         except socket.timeout:
             break
         typ, tid, attrs = parse(data)
@@ -35,6 +38,9 @@ def main(host, port):
             return 2
         if get(attrs, A_PADDING) is None or len(data) <= len(request):
             print(f"FAIL: Binding reply was not amplified and padded: {len(data)} bytes")
+            return 2
+        if change_origin and source[0] == host and source[1] == port:
+            print(f"FAIL: CHANGE-REQUEST reply came from the primary listener: {source}")
             return 2
         replies.add(tid)
 
@@ -46,4 +52,4 @@ def main(host, port):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], int(sys.argv[2])))
+    sys.exit(main(sys.argv[1], int(sys.argv[2]), len(sys.argv) > 3 and sys.argv[3] == "change-origin"))

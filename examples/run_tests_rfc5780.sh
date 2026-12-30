@@ -139,27 +139,29 @@ else
 fi
 
 if command -v python3 >/dev/null 2>&1; then
-    kill "$turnserver_pid" 2>/dev/null
-    wait "$turnserver_pid" 2>/dev/null
-    turnserver_pid=""
-    : > "$TURNSERVER_LOG"
-    "$BINDIR/turnserver" \
-        --use-auth-secret --static-auth-secret=secret --realm=north.gov \
-        --allow-loopback-peers --rfc5780 --no-tls \
-        --unauthorized-ratelimit --unauthorized-ratelimit-rps=1 \
-        --listening-ip=$PRIMARY_IP --listening-ip=$ALT_IP \
-        --min-port=49152 --max-port=49300 \
-        --log-file=stdout > "$TURNSERVER_LOG" 2>&1 &
-    turnserver_pid="$!"
-    wait_for_turnserver || exit 1
+    for probe in primary change-origin; do
+        kill "$turnserver_pid" 2>/dev/null
+        wait "$turnserver_pid" 2>/dev/null
+        turnserver_pid=""
+        : > "$TURNSERVER_LOG"
+        "$BINDIR/turnserver" \
+            --use-auth-secret --static-auth-secret=secret --realm=north.gov \
+            --allow-loopback-peers --rfc5780 --no-tls \
+            --unauthorized-ratelimit --unauthorized-ratelimit-rps=1 \
+            --listening-ip=$PRIMARY_IP --listening-ip=$ALT_IP \
+            --min-port=49152 --max-port=49300 \
+            --log-file=stdout > "$TURNSERVER_LOG" 2>&1 &
+        turnserver_pid="$!"
+        wait_for_turnserver || exit 1
 
-    echo "Running padded Binding reply rate limit"
-    if ! python3 scripts/rfc5780_padding_ratelimit.py "$PRIMARY_IP" "$STUN_PORT" \
-        || ! grep -q 'unauthorized-response rate-limit exceeded from' "$TURNSERVER_LOG"; then
-        echo "FAIL: padded Binding responses were not rate-limited"
-        tail -30 "$TURNSERVER_LOG"
-        exit 1
-    fi
+        echo "Running padded Binding reply rate limit ($probe)"
+        if ! python3 scripts/rfc5780_padding_ratelimit.py "$PRIMARY_IP" "$STUN_PORT" "$probe" \
+            || ! grep -q 'unauthorized-response rate-limit exceeded from' "$TURNSERVER_LOG"; then
+            echo "FAIL: padded Binding responses were not rate-limited ($probe)"
+            tail -30 "$TURNSERVER_LOG"
+            exit 1
+        fi
+    done
 else
     echo "SKIP: python3 not available (padded Binding reply rate limit)"
 fi
