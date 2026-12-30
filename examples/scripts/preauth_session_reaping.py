@@ -30,11 +30,6 @@ def request(method, attrs=()):
     return struct.pack("!HHI12s", method, len(body), COOKIE, os.urandom(12)) + body
 
 
-def legacy_request(method, attrs=()):
-    body = b"".join(attribute(kind, value) for kind, value in attrs)
-    return struct.pack("!HH", method, len(body)) + os.urandom(16) + body
-
-
 def authenticated_request(method, attrs, key):
     body = b"".join(attribute(kind, value) for kind, value in attrs)
     header = struct.pack("!HHI12s", method, len(body) + 24, COOKIE, os.urandom(12))
@@ -106,8 +101,7 @@ def expect_repeated(packet, expected_code):
             client.close()
 
 
-def start_server(binary, log, alternate=False, secure_stun=False, rate_limit=False, stateful_nonce=False,
-                 legacy_compatibility=False):
+def start_server(binary, log, alternate=False, secure_stun=False, rate_limit=False, stateful_nonce=False):
     log.seek(0)
     log.truncate(0)
     command = [
@@ -133,8 +127,6 @@ def start_server(binary, log, alternate=False, secure_stun=False, rate_limit=Fal
         command.extend(["--unauthorized-ratelimit", "--unauthorized-ratelimit-rps=1"])
     if stateful_nonce:
         command.append("--stateless-nonce=false")
-    if legacy_compatibility:
-        command.append("--rfc3489-compatibility")
     process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(100):
         if process.poll() is not None:
@@ -225,22 +217,6 @@ def run(binary, log):
         server.terminate()
         server.wait(timeout=5)
 
-    server = start_server(binary, log, rate_limit=True, legacy_compatibility=True)
-    try:
-        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        client.bind(("127.0.0.1", 0))
-        client.settimeout(0.5)
-        try:
-            packet = legacy_request(0x0001, [(0x000F, b"")])
-            expected_cookie = struct.unpack_from("!I", packet, 4)[0]
-            expect_rate_limited(client, packet, 420, expected_cookie)
-            print("OK: legacy Binding 420 shares the response budget")
-        finally:
-            client.close()
-    finally:
-        server.terminate()
-        server.wait(timeout=5)
-
     server = start_server(binary, log, secure_stun=True, rate_limit=True, stateful_nonce=True)
     try:
         client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -258,6 +234,23 @@ def run(binary, log):
 
     server = start_server(binary, log, secure_stun=True)
     try:
+        client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        client.bind(("127.0.0.1", 0))
+        client.settimeout(1)
+        try:
+            _, code, challenge = exchange(client, request(0x0001))
+            if code != 401 or REALM not in challenge or NONCE not in challenge:
+                raise AssertionError("missing secure Binding challenge")
+            key = hashlib.md5(b"testuser:" + challenge[REALM] + b":testpass").digest()
+            attrs = [(USERNAME, b"testuser"), (REALM, challenge[REALM]),
+                     (NONCE, challenge[NONCE]), (0x0024, struct.pack("!I", 1)),
+                     (0x0007, b"ignored")]
+            kind, code, _ = exchange(client, authenticated_request(0x0001, attrs, key))
+            if kind != 0x0101 or code:
+                raise AssertionError(f"secure Binding failed: type={kind:#x}, code={code}")
+            print("OK: authenticated secure Binding accepts modern attributes")
+        finally:
+            client.close()
         expect_repeated(request(0x0001, [(MESSAGE_INTEGRITY, b"\0" * 20)]), 400)
         print("OK: secure-stun Binding without REALM releases admission after 400")
     finally:

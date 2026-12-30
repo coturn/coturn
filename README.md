@@ -56,9 +56,6 @@ For optional Linux UDP listener filtering, see the [eBPF build and deployment gu
 
 STUN specs:
 
-  * [RFC 3489](https://datatracker.ietf.org/doc/html/rfc3489) - "classic" STUN (DEPRECATED, opt-in via
-    `--rfc3489-compatibility`; scheduled for removal in the next major release — see
-    [docs/rfc3489-deprecation.md](docs/rfc3489-deprecation.md))
   * [RFC 5389](https://datatracker.ietf.org/doc/html/rfc5389) - base "new" STUN specs (obsoleted by RFC 8489)
   * [RFC 8489](https://datatracker.ietf.org/doc/html/rfc8489) - STUN, obsoleting RFC 5389. Its message-processing
     rules are implemented: attributes following `MESSAGE-INTEGRITY` are ignored, repeated attributes are

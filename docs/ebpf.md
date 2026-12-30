@@ -61,7 +61,7 @@ if it cannot restore an unfiltered set of listeners.
   applies to all protocols, including DTLS. NAT can change that port and
   legitimate clients can use any listed port.
 * STUN framing must have an aligned body length matching the datagram and
-  the STUN magic cookie, with an exception for RFC 3489 compatibility mode.
+  the STUN magic cookie.
 * ChannelData checks account for UDP padding. Passing this check does not
   establish that a channel is bound.
 * With DTLS enabled, recognized DTLS record prefixes pass to userspace.

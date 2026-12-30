@@ -7,8 +7,7 @@
  *
  * Every iteration runs all sub-harnesses in sequence on the same input:
  * RFC 5769 integrity checks, multi-SHA/credential integrity, attribute
- * iteration, attribute serialization, and legacy (pre-RFC 5389) STUN
- * detection. Keeping everything behind a single binary allows the
+ * iteration and attribute serialization. Keeping everything behind a single binary allows the
  * upstream OSS-Fuzz build recipe to stay unchanged.
  */
 
@@ -94,16 +93,11 @@ static void harness_integrity_multi(const uint8_t *Data, size_t Size) {
 /* ------------------------------------------------------------------ */
 static const uint16_t kAllAttrTypes[] = {
     STUN_ATTRIBUTE_MAPPED_ADDRESS,
-    OLD_STUN_ATTRIBUTE_RESPONSE_ADDRESS,
     STUN_ATTRIBUTE_CHANGE_REQUEST,
-    OLD_STUN_ATTRIBUTE_SOURCE_ADDRESS,
-    OLD_STUN_ATTRIBUTE_CHANGED_ADDRESS,
     STUN_ATTRIBUTE_USERNAME,
-    OLD_STUN_ATTRIBUTE_PASSWORD,
     STUN_ATTRIBUTE_MESSAGE_INTEGRITY,
     STUN_ATTRIBUTE_ERROR_CODE,
     STUN_ATTRIBUTE_UNKNOWN_ATTRIBUTES,
-    OLD_STUN_ATTRIBUTE_REFLECTED_FROM,
     STUN_ATTRIBUTE_CHANNEL_NUMBER,
     STUN_ATTRIBUTE_LIFETIME,
     STUN_ATTRIBUTE_BANDWIDTH,
@@ -118,7 +112,6 @@ static const uint16_t kAllAttrTypes[] = {
     STUN_ATTRIBUTE_DONT_FRAGMENT,
     STUN_ATTRIBUTE_OAUTH_ACCESS_TOKEN,
     STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS,
-    OLD_STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS,
     STUN_ATTRIBUTE_TIMER_VAL,
     STUN_ATTRIBUTE_RESERVATION_TOKEN,
     STUN_ATTRIBUTE_PRIORITY,
@@ -140,9 +133,9 @@ static const uint16_t kAllAttrTypes[] = {
 };
 
 static const uint16_t kAddrAttrs[] = {
-    STUN_ATTRIBUTE_MAPPED_ADDRESS,   STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS,  OLD_STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS,
-    STUN_ATTRIBUTE_XOR_PEER_ADDRESS, STUN_ATTRIBUTE_XOR_RELAYED_ADDRESS, STUN_ATTRIBUTE_ALTERNATE_SERVER,
-    STUN_ATTRIBUTE_RESPONSE_ORIGIN,  STUN_ATTRIBUTE_OTHER_ADDRESS,
+    STUN_ATTRIBUTE_MAPPED_ADDRESS,      STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS, STUN_ATTRIBUTE_XOR_PEER_ADDRESS,
+    STUN_ATTRIBUTE_XOR_RELAYED_ADDRESS, STUN_ATTRIBUTE_ALTERNATE_SERVER,   STUN_ATTRIBUTE_RESPONSE_ORIGIN,
+    STUN_ATTRIBUTE_OTHER_ADDRESS,
 };
 
 static void harness_attr_iter(const uint8_t *Data, size_t Size) {
@@ -334,49 +327,6 @@ static void harness_attr_add(const uint8_t *Data, size_t Size) {
   }
 
   stun_attr_add_fingerprint_str(buf, &len);
-}
-
-/* ------------------------------------------------------------------ */
-/* Legacy (pre-RFC 5389) STUN detection (FuzzOldStun).                */
-/* ------------------------------------------------------------------ */
-static void harness_old_stun(const uint8_t *Data, size_t Size) {
-  if (Size < STUN_HEADER_LENGTH || Size > 5120) {
-    return;
-  }
-
-  uint8_t buf[5120];
-  memcpy(buf, Data, Size);
-
-  uint32_t cookie = 0;
-  bool is_old = old_stun_is_command_message_str(buf, Size, &cookie);
-  (void)stun_is_command_message_str(buf, Size);
-
-  if (is_old) {
-    (void)stun_get_msg_type_str(buf, Size);
-    (void)stun_get_method_str(buf, Size);
-
-    stun_is_request_str(buf, Size);
-    stun_is_indication_str(buf, Size);
-    stun_is_success_response_str(buf, Size);
-
-    int err_code = 0;
-    uint8_t err_msg[256] = {0};
-    stun_is_error_response_str(buf, Size, &err_code, err_msg, sizeof(err_msg));
-
-    bool fp_present = false;
-    stun_is_command_message_full_check_str(buf, Size, true, &fp_present);
-    stun_is_command_message_full_check_str(buf, Size, false, &fp_present);
-
-    stun_is_binding_request_str(buf, Size, 0);
-    stun_is_binding_response_str(buf, Size);
-
-    stun_attr_ref sar = stun_attr_get_first_str(buf, Size);
-    while (sar) {
-      (void)stun_attr_get_type(sar);
-      (void)stun_attr_get_len(sar);
-      sar = stun_attr_get_next_str(buf, Size, sar);
-    }
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -600,7 +550,6 @@ extern int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
   harness_integrity_multi(Data, Size);
   harness_attr_iter(Data, Size);
   harness_attr_add(Data, Size);
-  harness_old_stun(Data, Size);
   harness_challenge_response_builder(Data, Size);
   harness_full_addr_parser(Data, Size);
   harness_integrity_attr_add(Data, Size);

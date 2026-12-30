@@ -919,7 +919,7 @@ public:
    */
   void constructBindingResponse(stun_tid &tid, const ioa_addr &reflexive_addr, int error_code, const uint8_t *reason) {
 
-    stun_set_binding_response_str(_buffer, &_sz, &tid, &reflexive_addr, error_code, reason, 0, false, true, true);
+    stun_set_binding_response_str(_buffer, &_sz, &tid, &reflexive_addr, error_code, reason, true, true);
   }
 
   bool isBindingResponse() const { return stun_is_binding_response_str(_buffer, _sz); }

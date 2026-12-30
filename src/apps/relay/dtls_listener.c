@@ -111,8 +111,7 @@ typedef enum {
   UDP_PACKET_CLASS_INVALID = 0,
   UDP_PACKET_CLASS_STUN_OR_CHANNEL,
   UDP_PACKET_CLASS_DTLS_HANDSHAKE,
-  UDP_PACKET_CLASS_DTLS_OTHER,
-  UDP_PACKET_CLASS_OLD_STUN
+  UDP_PACKET_CLASS_DTLS_OTHER
 } udp_packet_classification_t;
 
 struct dtls_listener_relay_server_info {
@@ -517,7 +516,7 @@ static bool udp_stateless_binding_fast_path(dtls_listener_relay_server_type *ser
       }
       response_port = true;
       break;
-    case OLD_STUN_ATTRIBUTE_RESPONSE_ADDRESS:
+    case TURN_STUN_ATTRIBUTE_PASSWORD:
     case STUN_ATTRIBUTE_OAUTH_ACCESS_TOKEN:
     case STUN_ATTRIBUTE_PRIORITY:
     case STUN_ATTRIBUTE_FINGERPRINT:
@@ -553,7 +552,7 @@ static bool udp_stateless_binding_fast_path(dtls_listener_relay_server_type *ser
     stun_attr_add_str(ioa_network_buffer_data(nbh), &rlen, STUN_ATTRIBUTE_UNKNOWN_ATTRIBUTES,
                       (const uint8_t *)unknown_attrs, (ua_num * 2));
   } else {
-    if (!stun_set_binding_response_str(ioa_network_buffer_data(nbh), &rlen, &tid, &(nd->src_addr), 0, NULL, 0, false,
+    if (!stun_set_binding_response_str(ioa_network_buffer_data(nbh), &rlen, &tid, &(nd->src_addr), 0, NULL,
                                        *(ts->stun_backward_compatibility), ts->include_reason_string)) {
       ioa_network_buffer_delete(server->e, nbh);
       return false;
@@ -1201,7 +1200,6 @@ static int process_udp_datagram(dtls_listener_relay_server_type *server, ioa_soc
 static udp_packet_classification_t classify_udp_packet(const uint8_t *data, size_t blen) {
   size_t candidate_len = blen;
   uint16_t chnum = 0;
-  uint32_t old_stun_cookie = 0;
 
   if (stun_is_channel_message_str(data, &candidate_len, &chnum, false) ||
       stun_is_command_message_str(data, candidate_len)) {
@@ -1215,10 +1213,6 @@ static udp_packet_classification_t classify_udp_packet(const uint8_t *data, size
     return UDP_PACKET_CLASS_DTLS_OTHER;
   }
 #endif
-  if (turn_params.rfc3489_compatibility && old_stun_is_command_message_str(data, blen, &old_stun_cookie)) {
-    return UDP_PACKET_CLASS_OLD_STUN;
-  }
-
   return UDP_PACKET_CLASS_INVALID;
 }
 #if defined(__linux__)

@@ -122,23 +122,6 @@ static void test_error_code_length_excludes_padding(void) {
   }
 }
 
-/* RFC 3489 Section 11.2.9 requires a reason phrase length that is a multiple of 4. */
-static void test_old_stun_error_code_length_stays_padded(void) {
-  const uint8_t *reason = get_default_reason(508);
-  const int reason_len = (int)strlen((const char *)reason);
-
-  uint8_t buf[1024] = {0};
-  size_t len = 0;
-  stun_tid tid = {0};
-
-  old_stun_init_error_response_str(STUN_METHOD_BINDING, buf, &len, 508, reason, &tid, 0, true);
-
-  /* ERROR-CODE is the only attribute, so it starts right after the header. */
-  const uint8_t *attr = buf + STUN_HEADER_LENGTH;
-  TEST_ASSERT_EQUAL_UINT16(STUN_ATTRIBUTE_ERROR_CODE, turn_read_u16(attr));
-  TEST_ASSERT_EQUAL_UINT16(4 + reason_len + (4 - (reason_len % 4)), turn_read_u16(attr + 2));
-}
-
 /* RFC 8656 Section 18.12 ADDRESS-ERROR-CODE, declared per RFC 8489 Section 14. */
 static void test_address_error_code_length_excludes_padding(void) {
   const uint8_t *reason = get_default_reason(508);
@@ -655,19 +638,6 @@ static void test_message_build_and_parse_survive_misaligned_buffer(void) {
   size_t app_len = 0;
   TEST_ASSERT_EQUAL_INT((int)len, stun_get_message_len_str(buf, len, 0, &app_len));
   TEST_ASSERT_EQUAL_size_t(len, app_len);
-
-  /* Old (RFC 3489) header path: cookie is read and reported through the same
-   * previously-misaligned loads. */
-  {
-    uint8_t raw_old[2 + 64] = {0};
-    uint8_t *obuf = misalign(raw_old);
-    size_t olen = 0;
-    const uint32_t old_cookie = 0x12345678;
-    old_stun_init_command_str(stun_make_request(STUN_METHOD_BINDING), obuf, &olen, old_cookie);
-    uint32_t parsed_cookie = 0;
-    TEST_ASSERT_TRUE(old_stun_is_command_message_str(obuf, olen, &parsed_cookie));
-    TEST_ASSERT_EQUAL_UINT32(old_cookie, parsed_cookie);
-  }
 }
 
 static void test_channel_message_survives_misaligned_buffer(void) {
@@ -1066,45 +1036,39 @@ static void test_legacy_rfc5766_channel_frame_still_recognized(void) {
   TEST_ASSERT_EQUAL_UINT16(legacy_channel, parsed_channel);
 }
 
-static void test_binding_response_address_attrs_by_compat_mode(void) {
-  /* stun_backward_compatibility and the old_stun (RFC 3489) request path are
-     independent knobs, so each combination has to produce the right address
-     attributes on its own:
+static void test_binding_requires_magic_cookie(void) {
+  uint8_t buf[64] = {0};
+  size_t len = 0;
+  stun_set_binding_request_str(buf, &len);
+  TEST_ASSERT_TRUE(stun_is_command_message_str(buf, len));
+  turn_write_u32(buf + 4, 0x12345678);
+  TEST_ASSERT_FALSE(stun_is_command_message_str(buf, len));
+}
 
-       - XOR-MAPPED-ADDRESS is RFC 5389 only; RFC 3489 has no such attribute.
-       - MAPPED-ADDRESS is the ONLY address attribute RFC 3489 defines, so the
-         old-STUN path must always emit it, regardless of the modern-response
-         backward-compatibility flag. On the modern path it stays opt-in,
-         because it widens the response and raises the amplification gain. */
+static void test_binding_response_address_attrs_by_compat_mode(void) {
   ioa_addr reflexive = {0};
   TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"203.0.113.5", 43210, &reflexive));
 
   const struct {
-    bool old_stun;
     bool backward_compat;
     int want_xor;
     int want_mapped;
   } cases[] = {
-      {false, false, 1, 0}, /* default: XOR only */
-      {false, true, 1, 1},  /* --stun-backward-compatibility: both */
-      {true, false, 0, 1},  /* --rfc3489-compatibility alone: MAPPED only */
-      {true, true, 0, 1},   /* both flags: still MAPPED only on the old path */
+      {false, 1, 0}, /* default: XOR only */
+      {true, 1, 1},  /* --stun-backward-compatibility: both */
   };
 
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
     uint8_t buf[1024] = {0};
     size_t len = 0;
     stun_tid tid = {0};
-    const uint32_t cookie = 0x12345678;
 
-    TEST_ASSERT_TRUE(stun_set_binding_response_str(buf, &len, &tid, &reflexive, 0, NULL, cookie, cases[i].old_stun,
-                                                   cases[i].backward_compat, true));
+    TEST_ASSERT_TRUE(
+        stun_set_binding_response_str(buf, &len, &tid, &reflexive, 0, NULL, cases[i].backward_compat, true));
 
     TEST_ASSERT_EQUAL_INT(cases[i].want_xor, count_attrs_of_type(buf, len, STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS, false));
     TEST_ASSERT_EQUAL_INT(cases[i].want_mapped, count_attrs_of_type(buf, len, STUN_ATTRIBUTE_MAPPED_ADDRESS, false));
 
-    /* Whichever attribute is present must round-trip to the address we passed in,
-       and the old path must echo the caller's cookie rather than the magic one. */
     const uint16_t addr_attr =
         cases[i].want_xor ? STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS : (uint16_t)STUN_ATTRIBUTE_MAPPED_ADDRESS;
     stun_attr_ref sar = stun_attr_get_first_by_type_str(buf, len, addr_attr);
@@ -1113,13 +1077,7 @@ static void test_binding_response_address_attrs_by_compat_mode(void) {
     TEST_ASSERT_TRUE(stun_attr_get_addr_str(buf, len, sar, &got, NULL));
     TEST_ASSERT_TRUE(addr_eq(&reflexive, &got));
 
-    if (cases[i].old_stun) {
-      uint32_t parsed_cookie = 0;
-      TEST_ASSERT_TRUE(old_stun_is_command_message_str(buf, len, &parsed_cookie));
-      TEST_ASSERT_EQUAL_UINT32(cookie, parsed_cookie);
-    } else {
-      TEST_ASSERT_TRUE(stun_is_command_message_str(buf, len));
-    }
+    TEST_ASSERT_TRUE(stun_is_command_message_str(buf, len));
   }
 }
 
@@ -1147,7 +1105,6 @@ int main(void) {
   RUN_TEST(test_error_response_carries_error_code);
   RUN_TEST(test_error_response_without_reason_string_still_parses);
   RUN_TEST(test_error_code_length_excludes_padding);
-  RUN_TEST(test_old_stun_error_code_length_stays_padded);
   RUN_TEST(test_address_error_code_length_excludes_padding);
   RUN_TEST(test_truncated_buffer_is_not_command_message);
   RUN_TEST(test_zeroed_buffer_is_not_command_message);
@@ -1197,6 +1154,7 @@ int main(void) {
   RUN_TEST(test_channel_bind_request_stays_in_rfc8656_range);
   RUN_TEST(test_channel_bind_request_keeps_explicit_valid_channel);
   RUN_TEST(test_legacy_rfc5766_channel_frame_still_recognized);
+  RUN_TEST(test_binding_requires_magic_cookie);
   RUN_TEST(test_binding_response_address_attrs_by_compat_mode);
   RUN_TEST(test_oauth_token_timestamp_window);
   return UNITY_END();

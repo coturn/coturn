@@ -179,9 +179,9 @@ static void inspect_raw_message(const uint8_t *buf, size_t len, uint16_t addr_at
 /* type, with both NULL and a fuzzed default_addr fallback.           */
 /* ------------------------------------------------------------------ */
 static const uint16_t kFirstAddrAttrs[] = {
-    STUN_ATTRIBUTE_MAPPED_ADDRESS,   STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS,  OLD_STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS,
-    STUN_ATTRIBUTE_XOR_PEER_ADDRESS, STUN_ATTRIBUTE_XOR_RELAYED_ADDRESS, STUN_ATTRIBUTE_ALTERNATE_SERVER,
-    STUN_ATTRIBUTE_RESPONSE_ORIGIN,  STUN_ATTRIBUTE_OTHER_ADDRESS,
+    STUN_ATTRIBUTE_MAPPED_ADDRESS,      STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS, STUN_ATTRIBUTE_XOR_PEER_ADDRESS,
+    STUN_ATTRIBUTE_XOR_RELAYED_ADDRESS, STUN_ATTRIBUTE_ALTERNATE_SERVER,   STUN_ATTRIBUTE_RESPONSE_ORIGIN,
+    STUN_ATTRIBUTE_OTHER_ADDRESS,
 };
 
 static void harness_attr_get_first_addr(const uint8_t *Data, size_t Size) {
@@ -327,7 +327,7 @@ static void harness_addr_codec(const uint8_t *Data, size_t Size) {
     }
   }
 
-  /* Alternate magic cookie (old STUN) */
+  /* Exercise address decoding with an arbitrary cookie. */
   memset(&addr, 0, sizeof(addr));
   uint32_t alt_cookie = 0;
   if (Size >= 4) {
@@ -377,9 +377,7 @@ static void harness_message_builders(const uint8_t *Data, size_t Size) {
   const uint64_t reservation_token = fuzz_u64(Data, Size, 338);
   const uint16_t channel_number = fuzz_u16(Data, Size, 346);
   const bool include_reason = fuzz_flag(Data, Size, 348);
-  const bool old_stun = fuzz_flag(Data, Size, 349);
   const bool stun_backward_compatibility = fuzz_flag(Data, Size, 350);
-  const uint32_t old_cookie = fuzz_u32(Data, Size, 351);
 
   /* Direct wrapper coverage for stun_init_error_response(). */
   {
@@ -425,10 +423,9 @@ static void harness_message_builders(const uint8_t *Data, size_t Size) {
     inspect_buffer_message(&msg, STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS, &default_addr);
 
     size_t raw_len = sizeof(raw);
-    (void)stun_set_binding_response_str(raw, &raw_len, &tid, &reflexive, 0, (const uint8_t *)reason, old_cookie,
-                                        old_stun, stun_backward_compatibility, include_reason);
-    inspect_raw_message(raw, raw_len, old_stun ? STUN_ATTRIBUTE_MAPPED_ADDRESS : STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS,
-                        &default_addr);
+    (void)stun_set_binding_response_str(raw, &raw_len, &tid, &reflexive, 0, (const uint8_t *)reason,
+                                        stun_backward_compatibility, include_reason);
+    inspect_raw_message(raw, raw_len, STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS, &default_addr);
 
     stun_init_buffer(&msg);
     (void)stun_set_binding_response(&msg, &tid, NULL, error_code, reason[0] ? (const uint8_t *)reason : NULL,
@@ -437,8 +434,8 @@ static void harness_message_builders(const uint8_t *Data, size_t Size) {
 
     raw_len = sizeof(raw);
     (void)stun_set_binding_response_str(raw, &raw_len, &tid, NULL, error_code,
-                                        reason[0] ? (const uint8_t *)reason : NULL, old_cookie, old_stun,
-                                        stun_backward_compatibility, include_reason);
+                                        reason[0] ? (const uint8_t *)reason : NULL, stun_backward_compatibility,
+                                        include_reason);
     inspect_raw_message(raw, raw_len, STUN_ATTRIBUTE_MAPPED_ADDRESS, &default_addr);
   }
 
@@ -466,7 +463,7 @@ static void harness_message_builders(const uint8_t *Data, size_t Size) {
 /* ------------------------------------------------------------------ */
 /* Deterministic branch coverage for the response builders.          */
 /*                                                                    */
-/* harness_message_builders randomizes include_reason/old_stun/NULL- */
+/* harness_message_builders randomizes include_reason/NULL- */
 /* vs-present selectors from single input bytes, so any one iteration */
 /* only visits a fraction of the branches inside these builders. This */
 /* harness hits every branch point of each listed builder on every   */
@@ -501,7 +498,6 @@ static void harness_response_matrix(const uint8_t *Data, size_t Size) {
   const uint32_t max_lifetime = fuzz_u32(Data, Size, 328) | 1u;
   const uint64_t reservation_token = fuzz_u64(Data, Size, 332) | 1ull;
   const uint16_t channel_number_valid = (uint16_t)(0x4000u + (fuzz_u16(Data, Size, 340) % (0x7FFFu - 0x4000u + 1u)));
-  const uint32_t old_cookie = fuzz_u32(Data, Size, 344);
 
   /* stun_init_error_response — cover (reason NULL vs set) × (include reason). */
   {
@@ -554,7 +550,7 @@ static void harness_response_matrix(const uint8_t *Data, size_t Size) {
     inspect_raw_message(raw, raw_len, STUN_ATTRIBUTE_XOR_RELAYED_ADDRESS, &default_addr);
   }
 
-  /* stun_set_binding_response / _str — cover success × error × old_stun. */
+  /* stun_set_binding_response / _str — cover success × error. */
   {
     stun_buffer msg;
 
@@ -566,22 +562,16 @@ static void harness_response_matrix(const uint8_t *Data, size_t Size) {
     (void)stun_set_binding_response(&msg, &tid, NULL, 420, (const uint8_t *)reason, true);
     inspect_buffer_message(&msg, STUN_ATTRIBUTE_MAPPED_ADDRESS, &default_addr);
 
-    const bool matrix_old_stun[] = {false, true};
     const bool matrix_backcompat[] = {false, true};
-    for (size_t o = 0; o < sizeof(matrix_old_stun) / sizeof(matrix_old_stun[0]); ++o) {
-      for (size_t b = 0; b < sizeof(matrix_backcompat) / sizeof(matrix_backcompat[0]); ++b) {
-        size_t raw_len = sizeof(raw);
-        (void)stun_set_binding_response_str(raw, &raw_len, &tid, &reflexive, 0, NULL, old_cookie, matrix_old_stun[o],
-                                            matrix_backcompat[b], false);
-        inspect_raw_message(raw, raw_len,
-                            matrix_old_stun[o] ? STUN_ATTRIBUTE_MAPPED_ADDRESS : STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS,
-                            &default_addr);
+    for (size_t b = 0; b < sizeof(matrix_backcompat) / sizeof(matrix_backcompat[0]); ++b) {
+      size_t raw_len = sizeof(raw);
+      (void)stun_set_binding_response_str(raw, &raw_len, &tid, &reflexive, 0, NULL, matrix_backcompat[b], false);
+      inspect_raw_message(raw, raw_len, STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS, &default_addr);
 
-        raw_len = sizeof(raw);
-        (void)stun_set_binding_response_str(raw, &raw_len, &tid, NULL, 500, (const uint8_t *)reason, old_cookie,
-                                            matrix_old_stun[o], matrix_backcompat[b], true);
-        inspect_raw_message(raw, raw_len, STUN_ATTRIBUTE_MAPPED_ADDRESS, &default_addr);
-      }
+      raw_len = sizeof(raw);
+      (void)stun_set_binding_response_str(raw, &raw_len, &tid, NULL, 500, (const uint8_t *)reason, matrix_backcompat[b],
+                                          true);
+      inspect_raw_message(raw, raw_len, STUN_ATTRIBUTE_MAPPED_ADDRESS, &default_addr);
     }
   }
 

@@ -575,26 +575,6 @@ bool stun_is_command_message_str(const uint8_t *buf, size_t blen) {
   return false;
 }
 
-bool old_stun_is_command_message_str(const uint8_t *buf, size_t blen, uint32_t *cookie) {
-  if (buf && blen >= STUN_HEADER_LENGTH) {
-    if (!STUN_VALID_CHANNEL(turn_read_u16(buf))) {
-      if ((((uint8_t)buf[0]) & ((uint8_t)(0xC0))) == 0) {
-        const uint32_t msg_cookie = turn_read_u32(buf + 4);
-        if (msg_cookie != STUN_MAGIC_COOKIE) {
-          const uint16_t len = turn_read_u16(buf + 2);
-          if ((len & 0x0003) == 0) {
-            if ((size_t)(len + STUN_HEADER_LENGTH) == blen) {
-              *cookie = msg_cookie;
-              return true;
-            }
-          }
-        }
-      }
-    }
-  }
-  return false;
-}
-
 bool stun_is_command_message_full_check_str(const uint8_t *buf, size_t blen, bool must_check_fingerprint,
                                             bool *fingerprint_present) {
   if (!stun_is_command_message_str(buf, blen)) {
@@ -774,15 +754,6 @@ void stun_init_command_str(uint16_t message_type, uint8_t *buf, size_t *len) {
   stun_tid_generate_in_message_str(buf, NULL);
 }
 
-void old_stun_init_command_str(uint16_t message_type, uint8_t *buf, size_t *len, uint32_t cookie) {
-  stun_init_buffer_str(buf, len);
-  message_type &= (uint16_t)(0x3FFF);
-  turn_write_u16(buf, message_type);
-  turn_write_u16(buf + 2, 0);
-  turn_write_u32(buf + 4, cookie);
-  stun_tid_generate_in_message_str(buf, NULL);
-}
-
 void stun_init_request_str(uint16_t method, uint8_t *buf, size_t *len) {
   stun_init_command_str(stun_make_request(method), buf, len);
 }
@@ -793,13 +764,6 @@ void stun_init_indication_str(uint16_t method, uint8_t *buf, size_t *len) {
 
 void stun_init_success_response_str(uint16_t method, uint8_t *buf, size_t *len, stun_tid *id) {
   stun_init_command_str(stun_make_success_response(method), buf, len);
-  if (id) {
-    stun_tid_message_cpy(buf, id);
-  }
-}
-
-void old_stun_init_success_response_str(uint16_t method, uint8_t *buf, size_t *len, stun_tid *id, uint32_t cookie) {
-  old_stun_init_command_str(stun_make_success_response(method), buf, len, cookie);
   if (id) {
     stun_tid_message_cpy(buf, id);
   }
@@ -870,7 +834,7 @@ const uint8_t *get_default_reason(int error_code) {
 }
 
 static void stun_init_error_response_common_str(uint8_t *buf, size_t *len, uint16_t error_code, const uint8_t *reason,
-                                                stun_tid *id, bool include_reason_string, bool pad_reason_phrase) {
+                                                stun_tid *id, bool include_reason_string) {
 
   if (include_reason_string && (!reason || !strcmp((const char *)reason, "Unknown error"))) {
     reason = get_default_reason(error_code);
@@ -888,28 +852,10 @@ static void stun_init_error_response_common_str(uint8_t *buf, size_t *len, uint1
   avalue[sizeof(avalue) - 1] = 0;
   int alen = 4 + (int)strlen((const char *)(avalue + 4));
 
-  /* RFC 3489 Section 11.2.9 requires a reason phrase length that is a multiple of 4;
-   * RFC 8489 Section 14 requires the declared length to exclude padding. */
-  if (pad_reason_phrase) {
-    const int rem = alen % 4;
-    if (rem) {
-      alen += (4 - rem);
-    }
-  }
-
   stun_attr_add_str(buf, len, STUN_ATTRIBUTE_ERROR_CODE, (uint8_t *)avalue, alen);
   if (id) {
     stun_tid_message_cpy(buf, id);
   }
-}
-
-void old_stun_init_error_response_str(uint16_t method, uint8_t *buf, size_t *len, uint16_t error_code,
-                                      const uint8_t *reason, stun_tid *id, uint32_t cookie,
-                                      bool include_reason_string) {
-
-  old_stun_init_command_str(stun_make_error_response(method), buf, len, cookie);
-
-  stun_init_error_response_common_str(buf, len, error_code, reason, id, include_reason_string, true);
 }
 
 void stun_init_error_response_str(uint16_t method, uint8_t *buf, size_t *len, uint16_t error_code,
@@ -917,7 +863,7 @@ void stun_init_error_response_str(uint16_t method, uint8_t *buf, size_t *len, ui
 
   stun_init_command_str(stun_make_error_response(method), buf, len);
 
-  stun_init_error_response_common_str(buf, len, error_code, reason, id, include_reason_string, false);
+  stun_init_error_response_common_str(buf, len, error_code, reason, id, include_reason_string);
 }
 
 /////////// CHANNEL ////////////////////////////////////////////////
@@ -1345,38 +1291,22 @@ void stun_set_channel_bind_response_str(uint8_t *buf, size_t *len, stun_tid *tid
 void stun_set_binding_request_str(uint8_t *buf, size_t *len) { stun_init_request_str(STUN_METHOD_BINDING, buf, len); }
 
 bool stun_set_binding_response_str(uint8_t *buf, size_t *len, stun_tid *tid, const ioa_addr *reflexive_addr,
-                                   int error_code, const uint8_t *reason, uint32_t cookie, bool old_stun,
-                                   bool stun_backward_compatibility, bool include_reason_string)
-
-{
+                                   int error_code, const uint8_t *reason, bool stun_backward_compatibility,
+                                   bool include_reason_string) {
   if (!error_code) {
-    if (!old_stun) {
-      stun_init_success_response_str(STUN_METHOD_BINDING, buf, len, tid);
-    } else {
-      old_stun_init_success_response_str(STUN_METHOD_BINDING, buf, len, tid, cookie);
-    }
-    if (!old_stun && reflexive_addr) {
+    stun_init_success_response_str(STUN_METHOD_BINDING, buf, len, tid);
+    if (reflexive_addr) {
       if (!stun_attr_add_addr_str(buf, len, STUN_ATTRIBUTE_XOR_MAPPED_ADDRESS, reflexive_addr)) {
         return false;
       }
-    }
-    /* MAPPED-ADDRESS is the only address attribute RFC 3489 defines, so the old-STUN
-     * path always needs it. On the modern path it is purely a backward-compatibility
-     * courtesy for clients that cannot parse XOR-MAPPED-ADDRESS, and it widens the
-     * response, so it stays opt-in there. */
-    if (reflexive_addr) {
-      if ((old_stun || stun_backward_compatibility) &&
+      if (stun_backward_compatibility &&
           !stun_attr_add_addr_str(buf, len, STUN_ATTRIBUTE_MAPPED_ADDRESS, reflexive_addr)) {
         return false;
       }
     }
-  } else if (!old_stun) {
-    stun_init_error_response_str(STUN_METHOD_BINDING, buf, len, error_code, reason, tid, include_reason_string);
   } else {
-    old_stun_init_error_response_str(STUN_METHOD_BINDING, buf, len, error_code, reason, tid, cookie,
-                                     include_reason_string);
+    stun_init_error_response_str(STUN_METHOD_BINDING, buf, len, error_code, reason, tid, include_reason_string);
   }
-
   return true;
 }
 
@@ -1572,10 +1502,6 @@ bool stun_attr_is_addr(stun_attr_ref attr) {
     case STUN_ATTRIBUTE_XOR_RELAYED_ADDRESS:
     case STUN_ATTRIBUTE_MAPPED_ADDRESS:
     case STUN_ATTRIBUTE_ALTERNATE_SERVER:
-    case OLD_STUN_ATTRIBUTE_RESPONSE_ADDRESS:
-    case OLD_STUN_ATTRIBUTE_SOURCE_ADDRESS:
-    case OLD_STUN_ATTRIBUTE_CHANGED_ADDRESS:
-    case OLD_STUN_ATTRIBUTE_REFLECTED_FROM:
     case STUN_ATTRIBUTE_RESPONSE_ORIGIN:
     case STUN_ATTRIBUTE_OTHER_ADDRESS:
       return true;

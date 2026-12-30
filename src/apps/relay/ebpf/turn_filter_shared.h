@@ -49,9 +49,8 @@ static inline unsigned int turn_classify_header(const unsigned char *header, uns
   return !(length & 3) && size == length + 20 ? TURN_FILTER_STUN : TURN_FILTER_INVALID_STUN;
 }
 
-/* RFC 3489 Binding requests have no magic cookie. */
-static inline unsigned int turn_classify_cookie(const unsigned char *cookie, unsigned char legacy) {
-  if (legacy || (cookie[0] == 0x21 && cookie[1] == 0x12 && cookie[2] == 0xa4 && cookie[3] == 0x42)) {
+static inline unsigned int turn_classify_cookie(const unsigned char *cookie) {
+  if ((cookie[0] == 0x21 && cookie[1] == 0x12 && cookie[2] == 0xa4 && cookie[3] == 0x42)) {
     return TURN_FILTER_STUN;
   }
   return TURN_FILTER_INVALID_STUN;
