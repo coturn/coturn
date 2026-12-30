@@ -55,6 +55,10 @@ jobs:
           make -j2 bin/turnserver
           echo "TURN_TEST_SERVER=$PWD/bin/turnserver" >> "$GITHUB_ENV"
 
+      - name: Smoke test required eBPF initialization and packet counters
+        run: |
+          sudo bash -c 'ulimit -l unlimited; exec python3 examples/run_tests_ebpf_smoke.py --server "$1"' bash "$TURN_TEST_SERVER"
+
       - name: Test kernel attachment, enforcement, observe mode and metrics
         run: |
           sudo bash -c 'ulimit -l unlimited; exec python3 examples/run_tests_ebpf.py --server "$1" --kernel --metrics' bash "$TURN_TEST_SERVER"
