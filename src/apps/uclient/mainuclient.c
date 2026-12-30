@@ -60,7 +60,6 @@ bool do_not_use_channel = false;
 bool c2c = false;
 int clnet_verbose = TURN_VERBOSE_NONE;
 bool use_tcp = false;
-bool use_sctp = false;
 bool use_secure = false;
 bool hang_on = false;
 ioa_addr peer_addr;
@@ -137,9 +136,8 @@ static char Usage[] =
     "Usage: uclient [flags] [options] turn-server-ip-address\n"
     "Flags:\n"
     "	-t	TCP (default - UDP).\n"
-    "	-b	SCTP (default - UDP).\n"
     "	-T	TCP relay transport (default - UDP). Implies options -t, -y, -c, and ignores \n"
-    "		options -s, -e, -r and -g. Can be used together with -b\n"
+    "		options -s, -e, -r and -g.\n"
     "	-P	Passive TCP (RFC6062 with active peer). Implies -T.\n"
     "	-S	Secure connection: TLS for TCP, DTLS for UDP.\n"
     "	-U	Secure connection with eNULL cipher.\n"
@@ -269,7 +267,7 @@ int main(int argc, char **argv) {
       {"oauth-legacy-mac-key", no_argument, NULL, UCLIENT_OPT_OAUTH_LEGACY_MAC_KEY},
       {NULL, 0, NULL, 0}};
 
-  while ((c = getopt_long(argc, argv, "a:d:p:l:n:L:m:e:r:u:w:i:k:z:W:C:E:F:o:Y:K:bZvsyhcxXgtTSAPDNOUMRIGBJ",
+  while ((c = getopt_long(argc, argv, "a:d:p:l:n:L:m:e:r:u:w:i:k:z:W:C:E:F:o:Y:K:ZvsyhcxXgtTSAPDNOUMRIGBJ",
                           uclient_long_opts, NULL)) != -1) {
     switch (c) {
     case 'J': {
@@ -438,10 +436,6 @@ int main(int argc, char **argv) {
       c2c = true;
       break;
     case 't':
-      use_tcp = true;
-      break;
-    case 'b':
-      use_sctp = true;
       use_tcp = true;
       break;
     case 'P':

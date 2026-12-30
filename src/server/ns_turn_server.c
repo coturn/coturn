@@ -3153,8 +3153,7 @@ static int handle_turn_channel_bind(turn_turnserver *server, ts_ur_super_session
 
           if (!(ss->is_mobile)) {
             if (get_ioa_socket_type(ss->client_socket) == UDP_SOCKET ||
-                get_ioa_socket_type(ss->client_socket) == TCP_SOCKET ||
-                get_ioa_socket_type(ss->client_socket) == SCTP_SOCKET) {
+                get_ioa_socket_type(ss->client_socket) == TCP_SOCKET) {
               if (get_ioa_socket_type(get_relay_socket(&(ss->alloc), peer_addr.ss.sa_family)) == UDP_SOCKET) {
                 chn->kernel_channel = CREATE_TURN_CHANNEL_KERNEL(
                     chn->chnum, get_ioa_socket_address_family(ss->client_socket), peer_addr.ss.sa_family,
@@ -4257,8 +4256,8 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
                      server->aux_servers_list && server->aux_servers_list->size) {
             asl = server->aux_servers_list;
             any_counter = &(server->as_counter);
-          } else if (((cst == TLS_SOCKET) || (cst == DTLS_SOCKET) || (cst == TLS_SCTP_SOCKET)) &&
-                     server->tls_alternate_servers_list && server->tls_alternate_servers_list->size) {
+          } else if (((cst == TLS_SOCKET) || (cst == DTLS_SOCKET)) && server->tls_alternate_servers_list &&
+                     server->tls_alternate_servers_list->size) {
             asl = server->tls_alternate_servers_list;
             any_counter = &(server->tls_as_counter);
           }

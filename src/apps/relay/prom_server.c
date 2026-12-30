@@ -363,7 +363,7 @@ void start_prometheus_server(void) {
   turn_total_traffic_peer_sentb = prom_collector_registry_must_register_metric(
       prom_counter_new("turn_total_traffic_peer_sentb", "Represents total finished sessions peer sent bytes", 0, NULL));
 
-  // type is the client socket; protocol is tcp/udp/sctp (TLS is tcp, DTLS is udp);
+  // type is the client socket; protocol is tcp/udp (TLS is tcp, DTLS is udp);
   // family is the client address family (ipv4 or ipv6).
   const char *alloc_labels[] = {"type", "protocol", "family"};
   turn_total_allocations = prom_collector_registry_must_register_metric(prom_gauge_new(
@@ -530,9 +530,6 @@ void prom_set_finished_traffic(const char *realm, const char *user, uint64_t rsv
 /* L4 protocol of a client socket. TLS is tcp and DTLS is udp: the type label
  * already distinguishes the encrypted variants. */
 static const char *prom_alloc_protocol(SOCKET_TYPE type) {
-  if (is_sctp_socket(type)) {
-    return "sctp";
-  }
   if (is_tcp_socket(type) || type == TCP_SOCKET_PROXY) {
     return "tcp";
   }

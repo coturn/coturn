@@ -251,11 +251,9 @@ start_socket:
 
   memset(&local_addr, 0, sizeof(ioa_addr));
 
-  evutil_socket_t clnet_fd = socket(
-      remote_addr.ss.sa_family,
-      use_sctp ? SCTP_CLIENT_STREAM_SOCKET_TYPE : (use_tcp ? CLIENT_STREAM_SOCKET_TYPE : CLIENT_DGRAM_SOCKET_TYPE),
-      use_sctp ? SCTP_CLIENT_STREAM_SOCKET_PROTOCOL
-               : (use_tcp ? CLIENT_STREAM_SOCKET_PROTOCOL : CLIENT_DGRAM_SOCKET_PROTOCOL));
+  evutil_socket_t clnet_fd =
+      socket(remote_addr.ss.sa_family, use_tcp ? CLIENT_STREAM_SOCKET_TYPE : CLIENT_DGRAM_SOCKET_TYPE,
+             use_tcp ? CLIENT_STREAM_SOCKET_PROTOCOL : CLIENT_DGRAM_SOCKET_PROTOCOL);
   if (clnet_fd < 0) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "socket: %s\n", strerror(errno));
     exit(-1);

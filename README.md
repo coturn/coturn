@@ -103,7 +103,6 @@ The implementation fully supports the following client-to-TURN-server protocols:
   * TCP (per [RFC 8656](https://datatracker.ietf.org/doc/html/rfc8656) and [RFC 6062](https://datatracker.ietf.org/doc/html/rfc6062))
   * TLS (per [RFC 8656](https://datatracker.ietf.org/doc/html/rfc8656) and [RFC 6062](https://datatracker.ietf.org/doc/html/rfc6062)): including TLS1.3; ECDHE is supported.
   * DTLS1.0 and DTLS1.2 (per [RFC 7350](https://datatracker.ietf.org/doc/html/rfc7350)): the DTLS listeners are not started unless `--dtls` is given.
-  * SCTP (experimental implementation).
 
 Relay protocols:
 

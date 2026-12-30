@@ -62,10 +62,6 @@
 #include "hiredis_libevent2.h"
 #endif
 
-#if !defined(TURN_NO_SCTP) && defined(TURN_SCTP_INCLUDE)
-#include TURN_SCTP_INCLUDE
-#endif
-
 #include "dbdrivers/dbdriver.h"
 
 /* Compilation test:
@@ -206,7 +202,7 @@ static bool is_socket_writeable(ioa_socket_handle s, size_t sz, enum write_check
   if (s->done || s->broken || s->tobeclosed || !s->bev) {
     return true;
   }
-  if (s->st != TCP_SOCKET && s->st != TLS_SOCKET && s->st != SCTP_SOCKET && s->st != TLS_SCTP_SOCKET) {
+  if (s->st != TCP_SOCKET && s->st != TLS_SOCKET) {
     return true;
   }
 
@@ -1214,14 +1210,6 @@ int set_socket_options_fd(evutil_socket_t fd, SOCKET_TYPE st, int family) {
                  TCP_NODELAY,         /* name of option */
                  (const void *)&flag, /* value */
                  sizeof(int));        /* length of option value */
-    } else {
-#if defined(SCTP_NODELAY)
-      setsockopt(fd,                  /* socket affected */
-                 IPPROTO_SCTP,        /* set option at SCTP level */
-                 SCTP_NODELAY,        /* name of option */
-                 (const void *)&flag, /* value */
-                 sizeof(int));        /* length of option value */
-#endif
     }
 
     socket_tcp_set_keepalive(fd, st);
@@ -3106,7 +3094,7 @@ static int socket_input_worker(ioa_socket_handle s) {
     }
   }
 
-  if ((s->st == TLS_SOCKET) || (s->st == TLS_SCTP_SOCKET)) {
+  if (s->st == TLS_SOCKET) {
 #if TLS_SUPPORTED
     SSL *ctx = bufferevent_openssl_get_ssl(s->bev);
     if (!ctx || SSL_get_shutdown(ctx)) {
@@ -3164,43 +3152,6 @@ static int socket_input_worker(ioa_socket_handle s) {
       bufferevent_setwatermark(s->bev, EV_READ | EV_WRITE, 0, BUFFEREVENT_HIGH_WATERMARK);
       bufferevent_enable(s->bev, EV_READ | EV_WRITE); /* Start reading. */
     }
-  } else if (s->st == TENTATIVE_SCTP_SOCKET) {
-    EVENT_DEL(s->read_event);
-#if TLS_SUPPORTED
-    const TURN_TLS_TYPE tls_type = check_tentative_tls(s->fd);
-    if (tls_type) {
-      s->st = TLS_SCTP_SOCKET;
-      if (s->ssl) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "!!!%s on socket: %p, st=%d, sat=%d: ssl already exist\n", __FUNCTION__, s,
-                      s->st, s->sat);
-      }
-      if (s->bev) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "!!!%s on socket: %p, st=%d, sat=%d: bev already exist\n", __FUNCTION__, s,
-                      s->st, s->sat);
-      }
-      if (s->e->tls_ctx) {
-        set_socket_ssl(s, SSL_new(s->e->tls_ctx));
-      }
-      if (s->ssl) {
-        s->bev = bufferevent_openssl_socket_new(s->e->event_base, s->fd, s->ssl, BUFFEREVENT_SSL_ACCEPTING,
-                                                TURN_BUFFEREVENTS_OPTIONS);
-        bufferevent_setcb(s->bev, socket_input_handler_bev, socket_output_handler_bev, eventcb_bev, s);
-        bufferevent_setwatermark(s->bev, EV_READ | EV_WRITE, 0, BUFFEREVENT_HIGH_WATERMARK);
-        bufferevent_enable(s->bev, EV_READ | EV_WRITE); /* Start reading. */
-      }
-    } else
-#endif // TLS_SUPPORTED
-    {
-      s->st = SCTP_SOCKET;
-      if (s->bev) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "!!!%s on socket: %p, st=%d, sat=%d: bev already exist\n", __FUNCTION__, s,
-                      s->st, s->sat);
-      }
-      s->bev = bufferevent_socket_new(s->e->event_base, s->fd, TURN_BUFFEREVENTS_OPTIONS);
-      bufferevent_setcb(s->bev, socket_input_handler_bev, socket_output_handler_bev, eventcb_bev, s);
-      bufferevent_setwatermark(s->bev, EV_READ | EV_WRITE, 0, BUFFEREVENT_HIGH_WATERMARK);
-      bufferevent_enable(s->bev, EV_READ | EV_WRITE); /* Start reading. */
-    }
   }
 
 try_start:
@@ -3215,7 +3166,7 @@ try_start:
   stun_buffer_list_elem *buf_elem = new_blist_elem(s->e);
   len = -1;
 
-  if (s->bev) { /* TCP & TLS  & SCTP & SCTP/TLS */
+  if (s->bev) { /* TCP & TLS */
     struct evbuffer *inbuf = bufferevent_get_input(s->bev);
     if (inbuf) {
       ev_ssize_t blen = evbuffer_copyout(inbuf, buf_elem->buf.buf, STUN_BUFFER_SIZE);
@@ -3257,7 +3208,7 @@ try_start:
               s->tobeclosed = 1;
               s->broken = 1;
               log_socket_event(s, "socket read failed, to be closed", 1);
-            } else if ((s->st == TLS_SOCKET) || (s->st == TLS_SCTP_SOCKET)) {
+            } else if (s->st == TLS_SOCKET) {
 #if TLS_SUPPORTED
               SSL *ctx = bufferevent_openssl_get_ssl(s->bev);
               if (!ctx || SSL_get_shutdown(ctx)) {
@@ -4355,7 +4306,7 @@ int send_data_from_ioa_socket_nbh(ioa_socket_handle s, ioa_addr *dest_addr, ioa_
     if (s->connected && s->bev) {
       udp_sendmmsg_flush_if_pending();
 
-      if ((s->st == TLS_SOCKET) || (s->st == TLS_SCTP_SOCKET)) {
+      if (s->st == TLS_SOCKET) {
 #if TLS_SUPPORTED
         SSL *ctx = bufferevent_openssl_get_ssl(s->bev);
         if (!ctx || SSL_get_shutdown(ctx)) {
@@ -4478,7 +4429,7 @@ int send_data_from_ioa_socket_tcp(ioa_socket_handle s, const void *data, size_t 
       TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "!!! %s socket: %p was closed\n", __FUNCTION__, s);
 
     } else if (s->connected && s->bev) {
-      if ((s->st == TLS_SOCKET) || (s->st == TLS_SCTP_SOCKET)) {
+      if (s->st == TLS_SOCKET) {
 #if TLS_SUPPORTED
         SSL *ctx = bufferevent_openssl_get_ssl(s->bev);
         if (!ctx || SSL_get_shutdown(ctx)) {
@@ -4549,7 +4500,6 @@ int register_callback_on_ioa_socket(ioa_engine_handle e, ioa_socket_handle s, in
           }
           break;
         case TENTATIVE_TCP_SOCKET:
-        case TENTATIVE_SCTP_SOCKET:
           if (s->bev) {
             if (!clean_preexisting) {
               TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: software error: buffer preset 2\n", __FUNCTION__);
@@ -4565,7 +4515,6 @@ int register_callback_on_ioa_socket(ioa_engine_handle e, ioa_socket_handle s, in
             event_add(s->read_event, NULL);
           }
           break;
-        case SCTP_SOCKET:
         case TCP_SOCKET:
         case TCP_SOCKET_PROXY:
           if (s->bev) {
@@ -4586,7 +4535,6 @@ int register_callback_on_ioa_socket(ioa_engine_handle e, ioa_socket_handle s, in
             bufferevent_enable(s->bev, EV_READ | EV_WRITE); /* Start reading. */
           }
           break;
-        case TLS_SCTP_SOCKET:
         case TLS_SOCKET:
           if (s->bev) {
             if (!clean_preexisting) {
