@@ -3178,8 +3178,7 @@ static int handle_turn_channel_bind(turn_turnserver *server, ts_ur_super_session
 static int handle_turn_binding(turn_turnserver *server, ts_ur_super_session *ss, stun_tid *tid, int *resp_constructed,
                                int *err_code, const uint8_t **reason, uint16_t *unknown_attrs, uint16_t *ua_num,
                                ioa_net_data *in_buffer, ioa_network_buffer_handle nbh, int *origin_changed,
-                               ioa_addr *response_origin, int *dest_changed, ioa_addr *response_destination,
-                               uint32_t cookie, int old_stun) {
+                               ioa_addr *response_origin, int *dest_changed, ioa_addr *response_destination) {
 
   FUNCSTART;
   bool change_ip = false;
@@ -3188,7 +3187,6 @@ static int handle_turn_binding(turn_turnserver *server, ts_ur_super_session *ss,
   int response_port_present = 0;
   uint16_t response_port = 0;
   const SOCKET_TYPE st = get_ioa_socket_type(ss->client_socket);
-  int use_reflected_from = 0;
 
   /* Every incoming Binding request is counted here, exactly once; the matching
    * response/error is counted where the reply is actually sent out. */
@@ -3206,8 +3204,6 @@ static int handle_turn_binding(turn_turnserver *server, ts_ur_super_session *ss,
   while (sar && (!(*err_code)) && (*ua_num < MAX_NUMBER_OF_UNKNOWN_ATTRS)) {
     const int attr_type = stun_attr_get_type(sar);
     switch (attr_type) {
-    case OLD_STUN_ATTRIBUTE_PASSWORD:
-      SKIP_ATTRIBUTES;
     case STUN_ATTRIBUTE_CHANGE_REQUEST:
       /*
        * This fix allows the client program from the Stuntman source to make STUN binding requests
@@ -3267,13 +3263,6 @@ static int handle_turn_binding(turn_turnserver *server, ts_ur_super_session *ss,
         }
       }
       break;
-    case OLD_STUN_ATTRIBUTE_RESPONSE_ADDRESS:
-      if (old_stun) {
-        use_reflected_from = 1;
-        stun_attr_get_addr_str(ioa_network_buffer_data(in_buffer->nbh), ioa_network_buffer_get_size(in_buffer->nbh),
-                               sar, response_destination, response_destination);
-      }
-      break;
     default:
       if (attr_type >= 0x0000 && attr_type <= 0x7FFF) {
         unknown_attrs[(*ua_num)++] = nswap16(attr_type);
@@ -3289,17 +3278,12 @@ static int handle_turn_binding(turn_turnserver *server, ts_ur_super_session *ss,
 
     size_t len = ioa_network_buffer_get_size(nbh);
     if (stun_set_binding_response_str(ioa_network_buffer_data(nbh), &len, tid,
-                                      get_remote_addr_from_ioa_socket(ss->client_socket), 0, NULL, cookie, old_stun,
+                                      get_remote_addr_from_ioa_socket(ss->client_socket), 0, NULL, 0, false,
                                       *server->stun_backward_compatibility, server->include_reason_string)) {
 
       addr_cpy(response_origin, get_local_addr_from_ioa_socket(ss->client_socket));
 
       *resp_constructed = 1;
-
-      if (old_stun && use_reflected_from) {
-        stun_attr_add_addr_str(ioa_network_buffer_data(nbh), &len, OLD_STUN_ATTRIBUTE_REFLECTED_FROM,
-                               get_remote_addr_from_ioa_socket(ss->client_socket));
-      }
 
       if (is_rfc5780(server) && (ss->client_socket)) {
 
@@ -3323,15 +3307,8 @@ static int handle_turn_binding(turn_turnserver *server, ts_ur_super_session *ss,
             addr_set_port(response_origin, addr_get_port(&other_address));
           }
 
-          if (old_stun) {
-            stun_attr_add_addr_str(ioa_network_buffer_data(nbh), &len, OLD_STUN_ATTRIBUTE_SOURCE_ADDRESS,
-                                   response_origin);
-            stun_attr_add_addr_str(ioa_network_buffer_data(nbh), &len, OLD_STUN_ATTRIBUTE_CHANGED_ADDRESS,
-                                   &other_address);
-          } else {
-            stun_attr_add_addr_str(ioa_network_buffer_data(nbh), &len, STUN_ATTRIBUTE_RESPONSE_ORIGIN, response_origin);
-            stun_attr_add_addr_str(ioa_network_buffer_data(nbh), &len, STUN_ATTRIBUTE_OTHER_ADDRESS, &other_address);
-          }
+          stun_attr_add_addr_str(ioa_network_buffer_data(nbh), &len, STUN_ATTRIBUTE_RESPONSE_ORIGIN, response_origin);
+          stun_attr_add_addr_str(ioa_network_buffer_data(nbh), &len, STUN_ATTRIBUTE_OTHER_ADDRESS, &other_address);
 
           if (response_port_present) {
             *dest_changed = 1;
@@ -4477,7 +4454,7 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
         ioa_addr response_destination;
 
         handle_turn_binding(server, ss, &tid, resp_constructed, &err_code, &reason, unknown_attrs, &ua_num, in_buffer,
-                            nbh, &origin_changed, &response_origin, &dest_changed, &response_destination, 0, 0);
+                            nbh, &origin_changed, &response_origin, &dest_changed, &response_destination);
 
         if (server->verbose && *(server->log_binding)) {
           log_method(ss, "BINDING", err_code, reason);
@@ -4648,153 +4625,6 @@ static int handle_turn_command(turn_turnserver *server, ts_ur_super_session *ss,
 
   return 0;
 }
-
-static int handle_old_stun_command(turn_turnserver *server, ts_ur_super_session *ss, ioa_net_data *in_buffer,
-                                   ioa_network_buffer_handle nbh, int *resp_constructed, uint32_t cookie) {
-
-  stun_tid tid;
-  int err_code = 0;
-  const uint8_t *reason = NULL;
-  int no_response = 0;
-
-  uint16_t unknown_attrs[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0};
-  uint16_t ua_num = 0;
-  const uint16_t method =
-      stun_get_method_str(ioa_network_buffer_data(in_buffer->nbh), ioa_network_buffer_get_size(in_buffer->nbh));
-
-  *resp_constructed = 0;
-
-  stun_tid_from_message_str(ioa_network_buffer_data(in_buffer->nbh), ioa_network_buffer_get_size(in_buffer->nbh), &tid);
-
-  if (stun_is_request_str(ioa_network_buffer_data(in_buffer->nbh), ioa_network_buffer_get_size(in_buffer->nbh))) {
-
-    if (method != STUN_METHOD_BINDING) {
-      no_response = 1;
-      if (server->verbose) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: OLD STUN method 0x%x ignored\n", __FUNCTION__, (unsigned int)method);
-      }
-    }
-
-    if (!err_code && !(*resp_constructed) && !no_response) {
-
-      int origin_changed = 0;
-      ioa_addr response_origin;
-      int dest_changed = 0;
-      ioa_addr response_destination;
-
-      handle_turn_binding(server, ss, &tid, resp_constructed, &err_code, &reason, unknown_attrs, &ua_num, in_buffer,
-                          nbh, &origin_changed, &response_origin, &dest_changed, &response_destination, cookie, 1);
-
-      if (server->verbose && *(server->log_binding)) {
-        log_method(ss, "OLD BINDING", err_code, reason);
-      }
-
-      if (*resp_constructed && !err_code && (origin_changed || dest_changed)) {
-
-        if (server->verbose) {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "RFC3489 CHANGE request successfully processed\n");
-        }
-
-        {
-          const size_t oldsz = strlen(get_version(server));
-          size_t newsz = (((oldsz) >> 2) + 1) << 2;
-          uint8_t software[120] = {0};
-          if (newsz > sizeof(software)) {
-            newsz = sizeof(software);
-          }
-          memcpy(software, get_version(server), min(oldsz, sizeof(software)));
-          size_t len = ioa_network_buffer_get_size(nbh);
-          stun_attr_add_str(ioa_network_buffer_data(nbh), &len, OLD_STUN_ATTRIBUTE_SERVER, software, newsz);
-          ioa_network_buffer_set_size(nbh, len);
-        }
-
-        send_turn_message_to(server, nbh, &response_origin, &response_destination);
-        stun_report_binding(ss, STUN_PROMETHEUS_METRIC_TYPE_RESPONSE);
-
-        no_response = 1;
-      }
-    }
-  } else {
-
-    no_response = 1;
-
-    if (server->verbose) {
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Wrong OLD STUN message received\n");
-    }
-  }
-
-  if (ua_num > 0) {
-
-    err_code = 420;
-
-    size_t len = ioa_network_buffer_get_size(nbh);
-    old_stun_init_error_response_str(method, ioa_network_buffer_data(nbh), &len, err_code, NULL, &tid, cookie,
-                                     server->include_reason_string);
-
-    stun_attr_add_str(ioa_network_buffer_data(nbh), &len, STUN_ATTRIBUTE_UNKNOWN_ATTRIBUTES,
-                      (const uint8_t *)unknown_attrs, (ua_num * 2));
-
-    ioa_network_buffer_set_size(nbh, len);
-
-    *resp_constructed = 1;
-  }
-
-  if (!err_code && !(*resp_constructed) && !no_response) {
-    err_code = 400;
-  }
-  if (err_code && !no_response && get_ioa_socket_type(ss->client_socket) == UDP_SOCKET &&
-      !is_allocation_valid(&ss->alloc) &&
-      turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket),
-                                                   err_code)) {
-    no_response = 1;
-  }
-
-  if (!no_response) {
-
-    if (!(*resp_constructed)) {
-
-      if (!err_code) {
-        err_code = 400;
-      }
-
-      size_t len = ioa_network_buffer_get_size(nbh);
-      old_stun_init_error_response_str(method, ioa_network_buffer_data(nbh), &len, err_code, reason, &tid, cookie,
-                                       server->include_reason_string);
-      ioa_network_buffer_set_size(nbh, len);
-      *resp_constructed = 1;
-    }
-
-    {
-      const size_t oldsz = strlen(get_version(server));
-      size_t newsz = (((oldsz) >> 2) + 1) << 2;
-      uint8_t software[120] = {0};
-      if (newsz > sizeof(software)) {
-        newsz = sizeof(software);
-      }
-      memcpy(software, get_version(server), min(oldsz, sizeof(software)));
-      size_t len = ioa_network_buffer_get_size(nbh);
-      stun_attr_add_str(ioa_network_buffer_data(nbh), &len, OLD_STUN_ATTRIBUTE_SERVER, software, newsz);
-      ioa_network_buffer_set_size(nbh, len);
-    }
-
-    if (method == STUN_METHOD_BINDING) {
-      stun_report_binding(ss, err_code ? STUN_PROMETHEUS_METRIC_TYPE_ERROR : STUN_PROMETHEUS_METRIC_TYPE_RESPONSE);
-    }
-
-    if (err_code) {
-      if (server->verbose) {
-        log_method(ss, "OLD STUN message", err_code, reason);
-      }
-    }
-
-  } else {
-    *resp_constructed = 0;
-  }
-
-  return 0;
-}
-
-//////////////////////////////////////////////////////////////////
 
 static int write_to_peerchannel(ts_ur_super_session *ss, uint16_t chnum, ioa_net_data *in_buffer) {
 
@@ -5345,7 +5175,6 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
   }
 
   uint16_t chnum = 0;
-  uint32_t old_stun_cookie = 0;
 
   size_t blen = orig_blen;
   const SOCKET_TYPE st = get_ioa_socket_type(ss->client_socket);
@@ -5439,25 +5268,6 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
       return 0;
     }
 
-  } else if (old_stun_is_command_message_str(ioa_network_buffer_data(in_buffer->nbh),
-                                             ioa_network_buffer_get_size(in_buffer->nbh), &old_stun_cookie) &&
-             !(*(server->no_stun)) && *(server->rfc3489_compatibility)) {
-
-    ioa_network_buffer_handle nbh = ioa_network_buffer_allocate(server->e);
-    int resp_constructed = 0;
-
-    handle_old_stun_command(server, ss, in_buffer, nbh, &resp_constructed, old_stun_cookie);
-
-    if (resp_constructed) {
-
-      const int ret = write_client_connection(server, ss, nbh, TTL_IGNORE, TOS_IGNORE);
-
-      FUNCEND;
-      return ret;
-    } else {
-      ioa_network_buffer_delete(server->e, nbh);
-      return 0;
-    }
   } else {
     const SOCKET_TYPE st = get_ioa_socket_type(ss->client_socket);
     if (is_stream_socket(st)) {
@@ -5836,7 +5646,7 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
                       int sock_buf_size, allocate_bps_cb allocate_bps_func, int oauth, const char *oauth_server_name,
                       const char *acme_redirect, ALLOCATION_DEFAULT_ADDRESS_FAMILY allocation_default_address_family,
                       bool *log_binding, bool *stun_backward_compatibility, bool *rfc5766_channel_numbers,
-                      bool *rfc3489_compatibility, bool *respond_http_unsupported, bool include_reason_string,
+                      bool *respond_http_unsupported, bool include_reason_string,
                       turn_ratelimit_mode *ratelimit_unauthorized_mode, vintp ratelimit_unauthorized_requests_per_sec) {
 
   if (!server) {
@@ -5917,8 +5727,6 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
   server->stun_backward_compatibility = stun_backward_compatibility;
 
   server->rfc5766_channel_numbers = rfc5766_channel_numbers;
-
-  server->rfc3489_compatibility = rfc3489_compatibility;
 
   server->respond_http_unsupported = respond_http_unsupported;
 

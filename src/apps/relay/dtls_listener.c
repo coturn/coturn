@@ -1188,7 +1188,6 @@ static int process_udp_datagram(dtls_listener_relay_server_type *server, ioa_soc
 static udp_packet_classification_t classify_udp_packet(const uint8_t *data, size_t blen) {
   size_t candidate_len = blen;
   uint16_t chnum = 0;
-  uint32_t old_stun_cookie = 0;
 
   if (stun_is_channel_message_str(data, &candidate_len, &chnum, false) ||
       stun_is_command_message_str(data, candidate_len)) {
@@ -1202,10 +1201,6 @@ static udp_packet_classification_t classify_udp_packet(const uint8_t *data, size
     return UDP_PACKET_CLASS_DTLS_OTHER;
   }
 #endif
-  if (turn_params.rfc3489_compatibility && old_stun_is_command_message_str(data, blen, &old_stun_cookie)) {
-    return UDP_PACKET_CLASS_OLD_STUN;
-  }
-
   return UDP_PACKET_CLASS_INVALID;
 }
 #if defined(__linux__)
