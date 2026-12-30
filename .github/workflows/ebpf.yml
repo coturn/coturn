@@ -1,0 +1,64 @@
+name: eBPF
+
+on:
+  push:
+    branches: ["master"]
+    tags: ["4.*"]
+  pull_request:
+    branches: ["master"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kernel:
+    name: Kernel filtering (${{ matrix.build }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [cmake, autotools]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config python3 clang libbpf-dev \
+            linux-libc-dev linux-tools-generic libelf-dev zlib1g-dev \
+            libssl-dev libevent-dev libsqlite3-dev libmicrohttpd-dev
+          # Use the actual tool rather than Ubuntu's running-kernel wrapper.
+          bpftool_path=$(find -L /usr/lib/linux-tools -type f -name bpftool -print -quit)
+          test -n "$bpftool_path"
+          test -x "$bpftool_path"
+          sudo ln -sf "$bpftool_path" /usr/local/bin/bpftool
+          bpftool version
+
+      - name: CMake build with eBPF required
+        if: matrix.build == 'cmake'
+        run: |
+          cmake -S . -B build -DWITH_EBPF=ON -DBUILD_TESTING=ON -DBPF_CLANG=/usr/bin/clang
+          cmake --build build --parallel 2 --target turnserver test_ebpf_filter
+          ctest --test-dir build -R '^test_ebpf_filter$' --output-on-failure
+          echo "TURN_TEST_SERVER=$PWD/build/bin/turnserver" >> "$GITHUB_ENV"
+
+      - name: Autotools build with eBPF required
+        if: matrix.build == 'autotools'
+        run: |
+          BPF_CLANG=/usr/bin/clang ./configure --enable-ebpf
+          make -j2 bin/turnserver
+          echo "TURN_TEST_SERVER=$PWD/bin/turnserver" >> "$GITHUB_ENV"
+
+      - name: Smoke test required eBPF initialization and packet counters
+        run: |
+          sudo bash -c 'ulimit -l unlimited; exec python3 examples/run_tests_ebpf_smoke.py --server "$1"' bash "$TURN_TEST_SERVER"
+
+      - name: Test kernel attachment, enforcement, observe mode and metrics
+        run: |
+          sudo bash -c 'ulimit -l unlimited; exec python3 examples/run_tests_ebpf.py --server "$1" --kernel --metrics' bash "$TURN_TEST_SERVER"
