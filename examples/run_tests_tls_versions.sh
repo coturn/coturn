@@ -83,7 +83,8 @@ accepts() {
 
 rejects() {
     local version="$1"
-    if handshake "$version" && grep -q 'Protocol version:' "$CLIENT_LOG"; then
+    handshake "$version" || true
+    if grep -q 'Protocol version:' "$CLIENT_LOG"; then
         fail "$version was accepted"
     fi
 }
