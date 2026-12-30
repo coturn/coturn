@@ -493,17 +493,27 @@ static bool udp_stateless_binding_fast_path(dtls_listener_relay_server_type *ser
    * attributes are silently accepted and which count as unknown. */
   uint16_t unknown_attrs[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0};
   uint16_t ua_num = 0;
+  bool padding = false;
+  bool response_port = false;
 
   stun_attr_ref sar = stun_attr_get_first_str(data, len);
   while (sar && (ua_num < MAX_NUMBER_OF_UNKNOWN_ATTRS)) {
     const int attr_type = stun_attr_get_type(sar);
     switch (attr_type) {
     case STUN_ATTRIBUTE_CHANGE_REQUEST:
-    case STUN_ATTRIBUTE_PADDING:
-    case STUN_ATTRIBUTE_RESPONSE_PORT:
-      /* RFC 5780 probes are answered from an alternate address or port, which
-       * only the relay's alternate sockets can do. */
       return false;
+    case STUN_ATTRIBUTE_PADDING:
+      if (ts->rfc5780 || response_port) {
+        return false;
+      }
+      padding = true;
+      break;
+    case STUN_ATTRIBUTE_RESPONSE_PORT:
+      if (ts->rfc5780 || padding || stun_attr_get_response_port_str(sar) < 0) {
+        return false;
+      }
+      response_port = true;
+      break;
     case OLD_STUN_ATTRIBUTE_RESPONSE_ADDRESS:
     case STUN_ATTRIBUTE_OAUTH_ACCESS_TOKEN:
     case STUN_ATTRIBUTE_PRIORITY:

@@ -10,8 +10,7 @@
 #
 #   - wire: the success response and its XOR-MAPPED-ADDRESS, the 420
 #     UNKNOWN-ATTRIBUTES list, the attributes ICE clients attach, and the
-#     RFC 5780 probes (CHANGE-REQUEST / RESPONSE-PORT / PADDING), which must
-#     still reach the relay because only it owns the alternate sockets;
+#     RFC 5780 attributes (CHANGE-REQUEST / RESPONSE-PORT / PADDING);
 #   - configuration: --no-stun stays silent, --secure-stun still challenges;
 #   - memory: one Binding per source port must not grow the server. Before the
 #     fast path, 3000 such requests cost ~67MB of live sessions.
