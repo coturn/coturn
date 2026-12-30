@@ -531,6 +531,20 @@ Drop invalid packets early. Enabled by default.
 Log invalid packets. The default behaviour is to not log invalid packets.
 .TP
 .B
+\fB\-\-ebpf\-filter\fP[=<mode>]
+Enable Linux eBPF filtering on client UDP listeners. Omit to disable it.
+A bare option uses \fBenabled\fP.
+Use \fBenabled\fP to enforce with fallback, \fBrequired\fP to enforce or
+fail startup, or \fBobserve\fP to count decisions while passing every
+datagram. Observe mode warns and continues if filtering is unavailable.
+.TP
+.B
+\fB\-\-ebpf\-deny\-source\-port\fP <list>
+Deny comma-separated UDP source ports and inclusive ranges (1 to 65535).
+Repeat the option to add entries.
+The list is empty by default. Observe mode counts these matches too.
+.TP
+.B
 \fB\-\-udp\-recvmmsg\fP
 Linux\-only batched UDP receive via recvmmsg() on the shared fan\-in
 sockets (the client listener and, with \-\-multiplex\-peer, the per\-thread

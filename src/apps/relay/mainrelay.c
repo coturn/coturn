@@ -249,6 +249,10 @@ turn_params_t turn_params = {
     false, /* rfc5766_channel_numbers */
     false, /* respond_http_unsupported */
     false, /* drop_invalid_packets_log */
+    false, /* ebpf_filter */
+    false, /* ebpf_required */
+    false, /* ebpf_observe_only */
+    {0},   /* ebpf_deny_source_ports */
 #if defined(__linux__)
     true,  /* udp_recvmmsg (on by default; disable with --udp-recvmmsg=false) */
     false, /* udp_recvmmsg_log */
@@ -1560,6 +1564,9 @@ static char Usage[] =
     " --drop-invalid-packets-log			   Log invalid packets. The default behaviour is to not log "
     "invalid packets.\n"
     "                        Default: false\n"
+    " --ebpf-filter[=<mode>]                Linux UDP filter: enabled (if no mode), required, or observe.\n"
+    " --ebpf-deny-source-port=<list>         Deny UDP source ports (comma-separated ports or inclusive ranges, "
+    "repeatable).\n"
 #if defined(__linux__)
     " --udp-recvmmsg				   Linux-only batched UDP receive via recvmmsg() on the "
     "shared fan-in sockets (the client listener and, when --multiplex-peer is set, the per-thread relay socket). "
@@ -1805,6 +1812,8 @@ enum EXTRA_OPTS {
   RESPONSE_ORIGIN_ONLY_WITH_RFC5780_OPT,
   RESPOND_HTTP_UNSUPPORTED_OPT,
   DROP_INVALID_PACKETS_LOG_OPT,
+  EBPF_FILTER_OPT,
+  EBPF_DENY_SOURCE_PORT_OPT,
 #if defined(__linux__)
   UDP_RECVMMSG_OPT,
   UDP_RECVMMSG_LOG_OPT,
@@ -1982,6 +1991,8 @@ static const struct myoption long_options[] = {
     {"response-origin-only-with-rfc5780", optional_argument, NULL, RESPONSE_ORIGIN_ONLY_WITH_RFC5780_OPT},
     {"respond-http-unsupported", optional_argument, NULL, RESPOND_HTTP_UNSUPPORTED_OPT},
     {"drop-invalid-packets-log", optional_argument, NULL, DROP_INVALID_PACKETS_LOG_OPT},
+    {"ebpf-filter", optional_argument, NULL, EBPF_FILTER_OPT},
+    {"ebpf-deny-source-port", required_argument, NULL, EBPF_DENY_SOURCE_PORT_OPT},
 #if defined(__linux__)
     {"udp-recvmmsg", optional_argument, NULL, UDP_RECVMMSG_OPT},
     {"udp-recvmmsg-log", optional_argument, NULL, UDP_RECVMMSG_LOG_OPT},
@@ -2257,6 +2268,42 @@ static uint16_t get_port_value(const char *s) {
     exit(-1);
   }
   return (uint16_t)parsed;
+}
+
+static uint16_t turn_parse_ebpf_source_port(const char **cursor) {
+  unsigned int port = 0;
+  while (**cursor >= '0' && **cursor <= '9') {
+    port = port * 10 + (unsigned int)(**cursor - '0');
+    if (port > UINT16_MAX) {
+      return 0;
+    }
+    ++*cursor;
+  }
+  return (uint16_t)port;
+}
+
+static void turn_set_ebpf_source_ports(const char *value) {
+  const char *cursor = value ? value : "";
+  for (;;) {
+    const uint16_t first = turn_parse_ebpf_source_port(&cursor);
+    uint16_t last = first;
+    if (*cursor == '-') {
+      ++cursor;
+      last = turn_parse_ebpf_source_port(&cursor);
+    }
+    if (!first || last < first || (*cursor && *cursor != ',')) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR,
+                    "--ebpf-deny-source-port expects comma-separated ports or ascending ranges within 1-65535\n");
+      exit(1);
+    }
+    for (unsigned int port = first; port <= last; ++port) {
+      turn_params.ebpf_deny_source_ports[port / 8] |= 1u << (port % 8);
+    }
+    if (!*cursor) {
+      return;
+    }
+    ++cursor;
+  }
 }
 
 static int get_bool_value(const char *s) {
@@ -2885,6 +2932,19 @@ static void set_option(int c, char *value) {
     break;
   case DROP_INVALID_PACKETS_LOG_OPT:
     turn_params.drop_invalid_packets_log = get_bool_value(value);
+    break;
+  case EBPF_FILTER_OPT:
+    turn_params.ebpf_required = value && strcmp(value, "required") == 0;
+    turn_params.ebpf_observe_only = value && strcmp(value, "observe") == 0;
+    if (!turn_params.ebpf_required && !turn_params.ebpf_observe_only && value && *value &&
+        strcmp(value, "enabled") != 0) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "--ebpf-filter expects enabled, required, or observe\n");
+      exit(1);
+    }
+    turn_params.ebpf_filter = true;
+    break;
+  case EBPF_DENY_SOURCE_PORT_OPT:
+    turn_set_ebpf_source_ports(value);
     break;
 #if defined(__linux__)
   case UDP_RECVMMSG_OPT:
@@ -3838,6 +3898,26 @@ int main(int argc, char **argv) {
       set_option(c, optarg);
     }
   }
+
+  const char *ebpf_mode = !turn_params.ebpf_filter        ? "disabled"
+                          : turn_params.ebpf_required     ? "required"
+                          : turn_params.ebpf_observe_only ? "observe"
+                                                          : "enabled";
+  TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "eBPF: configured mode=%s\n", ebpf_mode);
+  if (!turn_params.ebpf_filter) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "eBPF: runtime initialization skipped (disabled)\n");
+  }
+#ifndef TURN_HAVE_EBPF
+  else {
+    TURN_LOG_FUNC(turn_params.ebpf_required ? TURN_LOG_LEVEL_ERROR : TURN_LOG_LEVEL_WARNING,
+                  "eBPF: runtime initialization failed at build support check: this build lacks Linux eBPF support. "
+                  "%s. Rebuild with -DWITH_EBPF=ON or ./configure --enable-ebpf.\n",
+                  turn_params.ebpf_required ? "Filter required, exiting" : "Continuing without filtering");
+    if (turn_params.ebpf_required) {
+      exit(1);
+    }
+  }
+#endif
 
 #if defined(__linux__)
   /* udp_sendmmsg is not a user-visible CLI flag; it is derived from the

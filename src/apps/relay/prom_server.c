@@ -46,6 +46,85 @@
 
 #if !defined(TURN_NO_PROMETHEUS)
 
+#include "ebpf/turn_ebpf.h"
+
+static prom_gauge_t *turn_ebpf_build_supported;
+static prom_gauge_t *turn_ebpf_enabled;
+static prom_gauge_t *turn_ebpf_observe_only;
+static prom_gauge_t *turn_ebpf_attached_sockets;
+static prom_counter_t *turn_ebpf_packets;
+static prom_counter_t *turn_ebpf_errors;
+
+static void turn_register_ebpf_metrics(void) {
+  const char *packet_labels[] = {"action", "reason"};
+  const char *error_labels[] = {"operation"};
+  turn_ebpf_build_supported = prom_collector_registry_must_register_metric(
+      prom_gauge_new("turn_ebpf_build_supported", "Whether this build includes the eBPF socket filter", 0, NULL));
+#ifdef TURN_HAVE_EBPF
+  prom_gauge_set(turn_ebpf_build_supported, 1, NULL);
+#else
+  prom_gauge_set(turn_ebpf_build_supported, 0, NULL);
+#endif
+  turn_ebpf_enabled = prom_collector_registry_must_register_metric(
+      prom_gauge_new("turn_ebpf_enabled", "Whether the eBPF socket filter is enabled", 0, NULL));
+  turn_ebpf_observe_only = prom_collector_registry_must_register_metric(
+      prom_gauge_new("turn_ebpf_observe_only", "Whether the eBPF filter runs in observe-only mode", 0, NULL));
+  turn_ebpf_attached_sockets = prom_collector_registry_must_register_metric(
+      prom_gauge_new("turn_ebpf_attached_sockets", "Sockets with the eBPF filter attached", 0, NULL));
+  turn_ebpf_packets = prom_collector_registry_must_register_metric(
+      prom_counter_new("turn_ebpf_packets_total", "UDP packets by eBPF filter decision", 2, packet_labels));
+  turn_ebpf_errors = prom_collector_registry_must_register_metric(
+      prom_counter_new("turn_ebpf_errors_total", "eBPF filter errors by operation", 1, error_labels));
+
+  const char *pass_reasons[] = {"stun", "channel_data", "dtls"};
+  const char *reject_reasons[] = {"source_port", "short_packet", "invalid_stun", "invalid_channel_data",
+                                  "unknown_protocol"};
+  for (size_t i = 0; i < sizeof(pass_reasons) / sizeof(*pass_reasons); ++i) {
+    prom_counter_add(turn_ebpf_packets, 0, (const char *[]){"pass", pass_reasons[i]});
+  }
+  for (size_t i = 0; i < sizeof(reject_reasons) / sizeof(*reject_reasons); ++i) {
+    prom_counter_add(turn_ebpf_packets, 0, (const char *[]){"drop", reject_reasons[i]});
+    prom_counter_add(turn_ebpf_packets, 0, (const char *[]){"would_drop", reject_reasons[i]});
+  }
+}
+
+static void turn_update_ebpf_counter(prom_counter_t *counter, uint64_t value, uint64_t *last, const char **labels) {
+  if (prom_counter_add(counter, (double)(value - *last), labels) == 0) {
+    *last = value;
+  }
+}
+
+static void turn_refresh_ebpf_stats(void) {
+  /* Only the MHD scrape thread accesses the previous snapshot. */
+  static turn_ebpf_stats last;
+  turn_ebpf_stats stats = {0};
+#ifdef TURN_HAVE_EBPF
+  const bool valid = turn_ebpf_snapshot(&stats);
+#else
+  const bool valid = false;
+#endif
+  prom_gauge_set(turn_ebpf_enabled, stats.enabled, NULL);
+  prom_gauge_set(turn_ebpf_observe_only, stats.enabled && stats.observe_only, NULL);
+  prom_gauge_set(turn_ebpf_attached_sockets, (double)stats.attached_sockets, NULL);
+  turn_update_ebpf_counter(turn_ebpf_errors, stats.load_errors, &last.load_errors, (const char *[]){"load"});
+  turn_update_ebpf_counter(turn_ebpf_errors, stats.attach_errors, &last.attach_errors, (const char *[]){"attach"});
+  turn_update_ebpf_counter(turn_ebpf_errors, stats.read_errors, &last.read_errors, (const char *[]){"read"});
+  if (valid) {
+    const char *action = stats.observe_only ? "would_drop" : "drop";
+#define TURN_EBPF_PACKET(decision, reason)                                                                             \
+  turn_update_ebpf_counter(turn_ebpf_packets, stats.reason, &last.reason, (const char *[]){decision, #reason})
+    TURN_EBPF_PACKET("pass", stun);
+    TURN_EBPF_PACKET("pass", channel_data);
+    TURN_EBPF_PACKET("pass", dtls);
+    TURN_EBPF_PACKET(action, source_port);
+    TURN_EBPF_PACKET(action, short_packet);
+    TURN_EBPF_PACKET(action, invalid_stun);
+    TURN_EBPF_PACKET(action, invalid_channel_data);
+    TURN_EBPF_PACKET(action, unknown_protocol);
+#undef TURN_EBPF_PACKET
+  }
+}
+
 prom_counter_t *packet_processed;
 prom_counter_t *packet_dropped;
 static prom_counter_t *write_dropped_packets;
@@ -135,6 +214,7 @@ static MHD_RESULT promhttp_handler(void *cls, struct MHD_Connection *connection,
     body = "method not allowed";
   } else if (strcmp(url, turn_params.prometheus_path) == 0) {
     prom_refresh_ratelimit_stats();
+    turn_refresh_ebpf_stats();
     body = (char *)prom_collector_registry_bridge(PROM_COLLECTOR_REGISTRY_DEFAULT);
     if (body == NULL) {
       return MHD_NO;
@@ -194,6 +274,7 @@ void start_prometheus_server(void) {
     return;
   }
   prom_collector_registry_default_init();
+  turn_register_ebpf_metrics();
 
   const char *label[] = {"realm", NULL};
   size_t nlabels = 1;

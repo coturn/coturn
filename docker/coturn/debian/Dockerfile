@@ -23,12 +23,16 @@ RUN apt-get update \
 # Build without the user database backends (SQLite, PostgreSQL, MySQL, Redis,
 # MongoDB), if `coturn_slim` is `yes`. Prometheus support stays.
 ARG coturn_slim=no
+ARG WITH_EBPF=AUTO
 
 # Install Coturn build dependencies.
 RUN apt-get install -y --no-install-recommends --no-install-suggests \
             libevent-dev \
             libssl-dev \
             libmicrohttpd-dev \
+ && if [ "${WITH_EBPF}" = ON ] || \
+       { [ "${WITH_EBPF}" = AUTO ] && apt-get -s install -y --no-install-recommends clang bpftool libbpf-dev linux-libc-dev >/dev/null 2>&1; }; then \
+        apt-get install -y --no-install-recommends clang bpftool libbpf-dev linux-libc-dev; fi \
  && if [ "${coturn_slim}" != 'yes' ]; then true \
  && apt-get install -y --no-install-recommends --no-install-suggests \
             libpq-dev libmariadb-dev libsqlite3-dev sqlite3 \
@@ -66,7 +70,14 @@ RUN if [ "${coturn_git_ref}" != 'HEAD' ]; then true \
  && true; fi
 
 # Build Coturn from sources.
-RUN CFLAGS="-O3" ./configure --prefix=/usr \
+RUN ebpf_flag="" \
+ && case "${WITH_EBPF}" in \
+        AUTO) ;; \
+        ON) ebpf_flag=--enable-ebpf ;; \
+        OFF) ebpf_flag=--disable-ebpf ;; \
+        *) echo "WITH_EBPF expects AUTO, ON, or OFF" >&2; exit 1 ;; \
+    esac \
+ && CFLAGS="-O3" ./configure --prefix=/usr ${ebpf_flag} \
                 --turndbdir=/var/lib/coturn \
                 --disable-rpath \
                 --sysconfdir=/etc/coturn \
@@ -137,6 +148,7 @@ COPY --from=dist-coturn /out/ /
 
 # Allow non-root using privileged ports.
 RUN apt-get update \
+ && if ldd /usr/bin/turnserver 2>&1 | grep -q libbpf; then apt-get install -y --no-install-recommends libbpf1; fi \
  && apt-get install -y --no-install-recommends --no-install-suggests \
             libcap2-bin \
  && setcap CAP_NET_BIND_SERVICE=+ep /usr/bin/turnserver \

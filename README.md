@@ -50,6 +50,7 @@ cd coturn
 make
 ```
 
+For optional Linux UDP listener filtering, see the [eBPF build and deployment guide](docs/ebpf.md).
 
 ## Features
 

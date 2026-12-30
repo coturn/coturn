@@ -33,6 +33,9 @@
  */
 
 #include "mainrelay.h"
+#ifdef TURN_HAVE_EBPF
+#include "ebpf/turn_ebpf.h"
+#endif
 #include <errno.h>
 
 #include "ns_turn_ioalib.h"
@@ -1634,7 +1637,13 @@ void setup_server(void) {
   setup_general_relay_servers();
   TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Total relay threads: %d\n", (int)get_real_general_relay_servers_number());
 
+#ifdef TURN_HAVE_EBPF
+  turn_ebpf_init();
+#endif
   setup_socket_per_thread_udp_listener_servers();
+#ifdef TURN_HAVE_EBPF
+  turn_ebpf_ready();
+#endif
   {
     const int tot = get_real_general_relay_servers_number();
     if (tot) {
@@ -1789,6 +1798,9 @@ void shutdown_server(void) {
     pthread_join(authserver[sn].thr, NULL);
   }
   pthread_join(adminserver.thr, NULL);
+#ifdef TURN_HAVE_EBPF
+  turn_ebpf_shutdown();
+#endif
 
   for (size_t i = 0; i < get_real_general_relay_servers_number(); ++i) {
     if (general_relay_servers[i]) {
