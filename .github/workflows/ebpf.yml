@@ -34,8 +34,9 @@ jobs:
             linux-libc-dev linux-tools-generic libelf-dev zlib1g-dev \
             libssl-dev libevent-dev libsqlite3-dev libmicrohttpd-dev
           # Use the actual tool rather than Ubuntu's running-kernel wrapper.
-          bpftool_path=$(find /usr/lib/linux-tools -type f -name bpftool | sort | head -n 1)
+          bpftool_path=$(find -L /usr/lib/linux-tools -type f -name bpftool -print -quit)
           test -n "$bpftool_path"
+          test -x "$bpftool_path"
           sudo ln -sf "$bpftool_path" /usr/local/bin/bpftool
           bpftool version
 
