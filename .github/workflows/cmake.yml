@@ -50,9 +50,13 @@ jobs:
         working-directory: examples/
       - run: ./run_tests_dtls_default.sh
         working-directory: examples/
+      - run: ./run_tests_tls_versions.sh
+        working-directory: examples/
       - run: ./run_tests_dtls_plaintext_reject.sh
         working-directory: examples/
       - run: ./run_tests_md5_unavailable.sh
+        working-directory: examples/
+      - run: bash ./run_tests_random_unavailable.sh
         working-directory: examples/
       - run: ./run_tests_alpn.sh
         working-directory: examples/

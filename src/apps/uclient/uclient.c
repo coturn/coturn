@@ -1933,6 +1933,10 @@ static int client_shutdown(app_ur_session *elem) {
 
   elem->ctime = current_time;
 
+#if defined(__linux__)
+  /* The final Refresh (lifetime 0) may still be queued in this thread's send batch. */
+  uclient_tx_flush();
+#endif
   remove_all_from_ss(elem);
 
   if (clnet_verbose) {
@@ -3066,7 +3070,7 @@ int add_integrity(app_ur_conn_info *clnet_info, stun_buffer *message) {
         oauth_token otoken;
         encoded_oauth_token etoken;
         uint8_t nonce[12];
-        RAND_bytes((unsigned char *)nonce, 12);
+        turn_random_bytes(nonce, sizeof(nonce));
         long halflifetime = OAUTH_SESSION_LIFETIME / 2;
         long random_lifetime = 0;
         while (!random_lifetime) {
@@ -3087,7 +3091,7 @@ int add_integrity(app_ur_conn_info *clnet_info, stun_buffer *message) {
         } else {
           otoken.enc_block.key_length = 20;
         }
-        RAND_bytes((unsigned char *)(otoken.enc_block.mac_key), otoken.enc_block.key_length);
+        turn_random_bytes(otoken.enc_block.mac_key, otoken.enc_block.key_length);
         if (!encode_oauth_token(clnet_info->server_name, &etoken, &(okey_array[cok]), &otoken, nonce)) {
           TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, " Cannot encode token\n");
           return -1;

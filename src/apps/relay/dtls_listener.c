@@ -287,15 +287,7 @@ static uint32_t dtls_half_open_cap(void) {
 static unsigned char dtls_cookie_secret[COOKIE_SECRET_LENGTH];
 static pthread_once_t dtls_cookie_secret_once = PTHREAD_ONCE_INIT;
 
-static void init_dtls_cookie_secret(void) {
-  if (RAND_bytes(dtls_cookie_secret, sizeof(dtls_cookie_secret)) == 1) {
-    return;
-  }
-
-  for (size_t i = 0; i < sizeof(dtls_cookie_secret); ++i) {
-    dtls_cookie_secret[i] = (unsigned char)turn_random_number();
-  }
-}
+static void init_dtls_cookie_secret(void) { turn_random_bytes(dtls_cookie_secret, sizeof(dtls_cookie_secret)); }
 
 static int generate_cookie(SSL *ssl, unsigned char *cookie, unsigned int *cookie_len) {
   unsigned char buffer[sizeof(struct in6_addr) + sizeof(in_port_t)];
@@ -504,17 +496,27 @@ static bool udp_stateless_binding_fast_path(dtls_listener_relay_server_type *ser
    * attributes are silently accepted and which count as unknown. */
   uint16_t unknown_attrs[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0};
   uint16_t ua_num = 0;
+  bool padding = false;
+  bool response_port = false;
 
   stun_attr_ref sar = stun_attr_get_first_str(data, len);
   while (sar && (ua_num < MAX_NUMBER_OF_UNKNOWN_ATTRS)) {
     const int attr_type = stun_attr_get_type(sar);
     switch (attr_type) {
     case STUN_ATTRIBUTE_CHANGE_REQUEST:
-    case STUN_ATTRIBUTE_PADDING:
-    case STUN_ATTRIBUTE_RESPONSE_PORT:
-      /* RFC 5780 probes are answered from an alternate address or port, which
-       * only the relay's alternate sockets can do. */
       return false;
+    case STUN_ATTRIBUTE_PADDING:
+      if (ts->rfc5780 || response_port) {
+        return false;
+      }
+      padding = true;
+      break;
+    case STUN_ATTRIBUTE_RESPONSE_PORT:
+      if (ts->rfc5780 || padding || stun_attr_get_response_port_str(sar) < 0) {
+        return false;
+      }
+      response_port = true;
+      break;
     case OLD_STUN_ATTRIBUTE_RESPONSE_ADDRESS:
     case STUN_ATTRIBUTE_OAUTH_ACCESS_TOKEN:
     case STUN_ATTRIBUTE_PRIORITY:
