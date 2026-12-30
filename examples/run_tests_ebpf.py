@@ -154,7 +154,7 @@ def main():
     for invalid_mode in ("true", "false", "unknown"):
         with server(args, [f"--ebpf-filter={invalid_mode}"], failure="enabled, required, or observe"):
             pass
-    for invalid in ("", "0", "65536", "53,", ",53", "53,,121", "121-53", "53-", "53-121-123", "53x"):
+    for invalid in ("", "0", "65536", "53,", ",53", "53,,123", "123-53", "53-", "53-123-124", "53x"):
         with server(args, [f"--ebpf-deny-source-port={invalid}"], failure="1-65535"):
             pass
     with socket_on_loopback() as first, socket_on_loopback() as second:

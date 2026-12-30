@@ -41,7 +41,7 @@ Add these lines to an existing server configuration and restart.
 ```ini
 ebpf-filter=observe
 # Optional policy examples. Leave commented unless these ports are unwanted.
-#ebpf-deny-source-port=53,121,5000-5010
+#ebpf-deny-source-port=53,123,389,1900,11211,5000-5010
 ```
 
 | Command line | Effect |
