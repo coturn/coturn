@@ -575,7 +575,7 @@ tcp_connection *create_tcp_connection(uint8_t server_id, allocation *a, stun_tid
     for (size_t i = 0; i < tcl->sz; ++i) {
       tcp_connection *otc = tcl->elems[i];
       if (otc) {
-        if (addr_eq(&(otc->peer_addr), peer_addr)) {
+        if (!otc->peer_closed && addr_eq(&(otc->peer_addr), peer_addr)) {
           *err_code = 446;
           return NULL;
         }
@@ -675,7 +675,7 @@ tcp_connection *get_tcp_connection_by_peer(allocation *a, ioa_addr *peer_addr) {
       for (size_t i = 0; i < tcl->sz; ++i) {
         tcp_connection *tc = tcl->elems[i];
         if (tc) {
-          if (addr_eq(&(tc->peer_addr), peer_addr)) {
+          if (!tc->peer_closed && addr_eq(&(tc->peer_addr), peer_addr)) {
             return tc;
           }
         }

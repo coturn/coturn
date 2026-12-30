@@ -3550,6 +3550,28 @@ static void socket_input_handler_bev(struct bufferevent *bev, void *arg) {
   }
 }
 
+/* The peer sent its FIN: keep the connection until the client has all the data the peer sent before it.
+ * Returns false if nothing is pending and the connection can be deleted now. */
+static bool turn_drain_tcp_connection_to_client(tcp_connection *tc) {
+  ioa_socket_handle client_s = tc->client_s;
+  if (client_s) {
+    if (ioa_socket_tobeclosed(client_s) || !client_s->bev) {
+      return false;
+    }
+    turn_close_ioa_socket_after_flush(client_s);
+    if (evbuffer_get_length(bufferevent_get_output(client_s->bev)) == 0) {
+      return false;
+    }
+    /* Backpressure from the peer may have paused it; unread input would turn the close into a reset. */
+    bufferevent_enable(client_s->bev, EV_READ);
+  } else if (tc->ub_to_client.sz == 0) {
+    return false;
+  }
+  IOA_CLOSE_SOCKET(tc->peer_s);
+  tc->peer_closed = true;
+  return true;
+}
+
 static void eventcb_bev(struct bufferevent *bev, short events, void *arg) {
   UNUSED_ARG(bev);
 
@@ -3606,6 +3628,9 @@ static void eventcb_bev(struct bufferevent *bev, short events, void *arg) {
         tcp_connection *tc = s->sub_session;
         if (tc) {
           s->sub_session = NULL;
+          if (s == tc->peer_s && (events & BEV_EVENT_EOF) && turn_drain_tcp_connection_to_client(tc)) {
+            break;
+          }
           delete_tcp_connection(tc);
         }
       } break;
@@ -4618,6 +4643,11 @@ void set_ioa_socket_tobeclosed(ioa_socket_handle s) {
 
 void turn_close_ioa_socket_after_flush(ioa_socket_handle s) {
   if (s) {
+    /* set_socket_options_fd() makes close() reset the connection, which discards data the kernel has not sent yet. */
+    const struct linger no_linger = {0};
+    if (setsockopt(s->fd, SOL_SOCKET, SO_LINGER, (const void *)&no_linger, sizeof(no_linger)) < 0) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "cannot reset SO_LINGER: %s\n", strerror(errno));
+    }
     s->close_after_flush = true;
   }
 }

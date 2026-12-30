@@ -101,6 +101,7 @@ struct _tcp_connection {
   stun_tid tid;
   void *owner; // a
   bool done;
+  bool peer_closed; /* peer_s is gone, but the client has not received all of its data yet */
   unsent_buffer ub_to_client;
 };
 

@@ -65,6 +65,8 @@ jobs:
         working-directory: examples/
       - run: python3 ./run_tests_no_even_port.py
         working-directory: examples/
+      - run: python3 ./run_tests_tcp_relay_close.py
+        working-directory: examples/
       - run: ./run_tests_dtls_plaintext_reject.sh
         working-directory: examples/
       - run: ./run_tests_md5_unavailable.sh
