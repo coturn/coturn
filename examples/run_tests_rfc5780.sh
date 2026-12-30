@@ -139,7 +139,11 @@ else
 fi
 
 if command -v python3 >/dev/null 2>&1; then
-    for probe in primary change-origin; do
+    for probe in primary change-origin legacy-primary legacy-change-origin; do
+        legacy_flag=()
+        if [[ "$probe" == legacy-* ]]; then
+            legacy_flag=(--rfc3489-compatibility)
+        fi
         kill "$turnserver_pid" 2>/dev/null
         wait "$turnserver_pid" 2>/dev/null
         turnserver_pid=""
@@ -148,6 +152,7 @@ if command -v python3 >/dev/null 2>&1; then
             --use-auth-secret --static-auth-secret=secret --realm=north.gov \
             --allow-loopback-peers --rfc5780 --no-tls \
             --unauthorized-ratelimit --unauthorized-ratelimit-rps=1 \
+            "${legacy_flag[@]}" \
             --listening-ip=$PRIMARY_IP --listening-ip=$ALT_IP \
             --min-port=49152 --max-port=49300 \
             --log-file=stdout > "$TURNSERVER_LOG" 2>&1 &

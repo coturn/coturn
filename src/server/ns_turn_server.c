@@ -4695,11 +4695,20 @@ static int handle_old_stun_command(turn_turnserver *server, ts_ur_super_session 
       handle_turn_binding(server, ss, &tid, resp_constructed, &err_code, &reason, unknown_attrs, &ua_num, in_buffer,
                           nbh, &origin_changed, &response_origin, &dest_changed, &response_destination, cookie, 1);
 
+      /* RFC 3489 Binding replies can reflect padded data from an unverified UDP source. */
+      if (*resp_constructed && !err_code && is_rfc5780(server) &&
+          get_ioa_socket_type(ss->client_socket) == UDP_SOCKET &&
+          stun_attr_get_first_covered_by_type_str(ioa_network_buffer_data(nbh), ioa_network_buffer_get_size(nbh),
+                                                  STUN_ATTRIBUTE_PADDING) &&
+          turn_server_unauthenticated_reply_suppressed(server, get_remote_addr_from_ioa_socket(ss->client_socket), 0)) {
+        no_response = 1;
+      }
+
       if (server->verbose && *(server->log_binding)) {
         log_method(ss, "OLD BINDING", err_code, reason);
       }
 
-      if (*resp_constructed && !err_code && (origin_changed || dest_changed)) {
+      if (!no_response && *resp_constructed && !err_code && (origin_changed || dest_changed)) {
 
         if (server->verbose) {
           TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "RFC3489 CHANGE request successfully processed\n");
