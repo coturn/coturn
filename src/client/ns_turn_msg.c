@@ -1399,10 +1399,13 @@ void stun_tid_generate_in_message_str(uint8_t *buf, stun_tid *id) {
 turn_time_t stun_adjust_allocate_lifetime(turn_time_t lifetime, turn_time_t max_allowed_lifetime,
                                           turn_time_t max_lifetime) {
 
-  if (!lifetime) {
-    lifetime = STUN_DEFAULT_ALLOCATE_LIFETIME;
-  } else if (lifetime < STUN_MIN_ALLOCATE_LIFETIME) {
-    lifetime = STUN_MIN_ALLOCATE_LIFETIME;
+  /* The configured maximum can be lower than the default lifetime. */
+  const turn_time_t min_lifetime = (max_allowed_lifetime && (max_allowed_lifetime < STUN_MIN_ALLOCATE_LIFETIME))
+                                       ? max_allowed_lifetime
+                                       : STUN_MIN_ALLOCATE_LIFETIME;
+
+  if (lifetime < min_lifetime) {
+    lifetime = min_lifetime;
   } else if (lifetime > max_allowed_lifetime) {
     lifetime = max_allowed_lifetime;
   }
