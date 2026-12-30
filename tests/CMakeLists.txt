@@ -24,6 +24,7 @@ endif()
 
 coturn_add_test(test_ioaddr)
 coturn_add_test(test_stun_msg)
+coturn_add_test(test_ebpf_filter)
 
 # C++ wrapper over the STUN message API (src/client++/TurnMsgLib.h).
 add_executable(test_turnmsglib test_turnmsglib.cpp)

@@ -123,6 +123,21 @@ You can speedup Coturn simply by using tmpfs for that:
 docker run -d --network=host --mount type=tmpfs,destination=/var/lib/coturn coturn/coturn
 ```
 
+### Building with Linux eBPF support
+
+Both Dockerfiles default to `WITH_EBPF=AUTO`. Set `WITH_EBPF=ON` to require
+eBPF build support or `WITH_EBPF=OFF` to omit it.
+Run from the repository root, substituting `alpine` for `debian` if desired.
+
+```sh
+docker build -f docker/coturn/debian/Dockerfile -t coturn:ebpf .
+```
+
+The build embeds the socket filter and installs libbpf in the runtime image.
+Filtering stays off until requested. The default image user may lack permission
+to load BPF programs. See the [Docker and Compose examples](../../docs/ebpf.md#docker)
+for startup capabilities, privilege drop and verification.
+
 ### Building without database backends
 
 If Coturn authenticates with static users or a shared secret (`--user`, `--static-auth-secret`) and keeps no user database, you may build the image without the database backends (SQLite, PostgreSQL, MySQL, Redis, MongoDB). The resulting image doesn't contain their client libraries at all, which makes it smaller and leaves container scanners less to report. Prometheus support stays, so the image can still be monitored:

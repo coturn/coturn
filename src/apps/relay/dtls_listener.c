@@ -39,6 +39,9 @@
 
 #include "apputils.h"
 #include "mainrelay.h"
+#ifdef TURN_HAVE_EBPF
+#include "ebpf/turn_ebpf.h"
+#endif
 #include <errno.h>
 
 #include "dtls_listener.h"
@@ -1640,6 +1643,9 @@ static int create_server_socket(dtls_listener_relay_server_type *server, int rep
     set_raw_socket_ttl_options(udp_listen_fd, server->addr.ss.sa_family);
     set_raw_socket_tos_options(udp_listen_fd, server->addr.ss.sa_family);
     turn_socket_set_reuseport_lb(udp_listen_fd);
+#ifdef TURN_HAVE_EBPF
+    turn_ebpf_attach(udp_listen_fd);
+#endif
 
     {
       const int max_binding_time = 60;
@@ -1696,13 +1702,16 @@ static int reopen_server_socket(dtls_listener_relay_server_type *server, evutil_
   {
     EVENT_DEL(server->udp_listen_ev);
 
-    if (server->udp_listen_s->fd >= 0) {
-      socket_closesocket(server->udp_listen_s->fd);
-      server->udp_listen_s->fd = -1;
+    if (!server->udp_listen_s) {
+      return create_server_socket(server, 1, turn_params.sock_buf_size);
     }
 
-    if (!(server->udp_listen_s)) {
-      return create_server_socket(server, 1, turn_params.sock_buf_size);
+    if (server->udp_listen_s->fd >= 0) {
+#ifdef TURN_HAVE_EBPF
+      turn_ebpf_forget(server->udp_listen_s->fd);
+#endif
+      socket_closesocket(server->udp_listen_s->fd);
+      server->udp_listen_s->fd = -1;
     }
 
     const ioa_socket_raw udp_listen_fd =
@@ -1726,11 +1735,19 @@ static int reopen_server_socket(dtls_listener_relay_server_type *server, evutil_
     }
 
     turn_socket_set_reuseport_lb(udp_listen_fd);
+#ifdef TURN_HAVE_EBPF
+    turn_ebpf_attach(udp_listen_fd);
+#endif
 
     if (addr_bind(udp_listen_fd, &server->addr, 1, 1, UDP_SOCKET) < 0) {
-      char saddr[MAX_IOA_ADDR_STRING];
+      char saddr[MAX_IOA_ADDR_STRING] = {0};
       addr_to_string(&server->addr, saddr);
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot bind local socket to addr %s. Error: %s\n", saddr, strerror(errno));
+#ifdef TURN_HAVE_EBPF
+      turn_ebpf_forget(udp_listen_fd);
+#endif
+      socket_closesocket(udp_listen_fd);
+      server->udp_listen_s->fd = -1;
       return -1;
     }
 
@@ -1785,6 +1802,11 @@ static int init_server(dtls_listener_relay_server_type *server, const char *ifna
 static int clean_server(dtls_listener_relay_server_type *server) {
   if (server) {
     EVENT_DEL(server->udp_listen_ev);
+#ifdef TURN_HAVE_EBPF
+    if (server->udp_listen_s) {
+      turn_ebpf_forget(server->udp_listen_s->fd);
+    }
+#endif
     close_ioa_socket(server->udp_listen_s);
     server->udp_listen_s = NULL;
 #if defined(__linux__)

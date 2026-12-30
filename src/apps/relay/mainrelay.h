@@ -362,6 +362,10 @@ typedef struct _turn_params_ {
   bool rfc3489_compatibility;
   bool respond_http_unsupported;
   bool drop_invalid_packets_log;
+  bool ebpf_filter;
+  bool ebpf_required;
+  bool ebpf_observe_only;
+  uint8_t ebpf_deny_source_ports[8192];
 #if defined(__linux__)
   bool udp_recvmmsg;
   bool udp_recvmmsg_log;

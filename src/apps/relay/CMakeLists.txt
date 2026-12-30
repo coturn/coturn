@@ -83,6 +83,58 @@ set(SOURCE_FILES
     dbdrivers/dbd_redis.c
     )
 
+set(WITH_EBPF AUTO CACHE STRING "Build the Linux UDP listener eBPF filter (AUTO, ON, or OFF)")
+set_property(CACHE WITH_EBPF PROPERTY STRINGS AUTO ON OFF)
+set(turn_ebpf_build OFF)
+if(WITH_EBPF OR WITH_EBPF STREQUAL "AUTO")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(LIBBPF QUIET IMPORTED_TARGET libbpf>=1.0)
+        endif()
+        find_program(BPF_CLANG clang)
+        find_program(BPFTOOL bpftool)
+        if(LIBBPF_FOUND AND BPF_CLANG AND BPFTOOL)
+            set(bpf_probe "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/ebpf-probe")
+            file(MAKE_DIRECTORY "${bpf_probe}")
+            execute_process(COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/ebpf/build-skeleton.sh"
+                "${BPF_CLANG}" "${BPFTOOL}" "${bpf_probe}/turn_filter.skel.h"
+                -I/usr/include/${CMAKE_LIBRARY_ARCHITECTURE} ${LIBBPF_CFLAGS}
+                RESULT_VARIABLE bpf_status ERROR_VARIABLE bpf_error)
+            if(bpf_status STREQUAL "0")
+                set(turn_ebpf_build ON)
+            endif()
+        endif()
+    endif()
+
+    if(NOT turn_ebpf_build)
+        set(bpf_requirements "eBPF requires Linux, libbpf >= 1.0, Linux UAPI headers, bpftool and clang with the BPF target")
+        if(WITH_EBPF STREQUAL "AUTO")
+            message(STATUS "Building without eBPF. ${bpf_requirements}")
+        else()
+            message(FATAL_ERROR "${bpf_requirements}\n${bpf_error}")
+        endif()
+    endif()
+endif()
+
+if(turn_ebpf_build)
+    message(STATUS "Building with eBPF")
+    set(skeleton ${CMAKE_CURRENT_BINARY_DIR}/turn_filter.skel.h)
+    add_custom_command(OUTPUT ${skeleton}
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/ebpf/build-skeleton.sh
+            ${BPF_CLANG} ${BPFTOOL} ${skeleton}
+            -I/usr/include/${CMAKE_LIBRARY_ARCHITECTURE} ${LIBBPF_CFLAGS}
+        DEPENDS ebpf/build-skeleton.sh ebpf/turn_filter.bpf.c ebpf/turn_filter_shared.h
+        BYPRODUCTS turn_filter.bpf.o
+        VERBATIM)
+    add_custom_target(turn_filter_skeleton DEPENDS ${skeleton})
+    list(APPEND SOURCE_FILES ebpf/turn_ebpf.c)
+    list(APPEND HEADER_FILES ebpf/turn_ebpf.h ebpf/turn_filter_shared.h)
+    list(APPEND turnserver_include_dirs ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
+    list(APPEND turnserver_LIBS PkgConfig::LIBBPF)
+    list(APPEND turnserver_DEFINED TURN_HAVE_EBPF)
+endif()
+
 find_package(SQLite)
 if(SQLite_FOUND)
     list(APPEND turnserver_LIBS SQLite::sqlite)
@@ -205,6 +257,13 @@ if(BUILD_TESTING)
     target_compile_definitions(test_admin_realm PRIVATE ${turnserver_DEFINED} main=turnserver_main)
     target_include_directories(test_admin_realm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${turnserver_include_dirs})
     target_link_libraries(test_admin_realm PRIVATE turn_server ${turnserver_LIBS})
+endif()
+
+if(turn_ebpf_build)
+    add_dependencies(turnserver turn_filter_skeleton)
+    if(BUILD_TESTING)
+        add_dependencies(test_admin_realm turn_filter_skeleton)
+    endif()
 endif()
 
 INSTALL(TARGETS ${PROJECT_NAME}

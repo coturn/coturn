@@ -23,6 +23,7 @@ RUN apk update \
 # Build without the user database backends (SQLite, PostgreSQL, MySQL, Redis,
 # MongoDB), if `coturn_slim` is `yes`. Prometheus support stays.
 ARG coturn_slim=no
+ARG WITH_EBPF=AUTO
 
 # Install Coturn build dependencies.
 RUN apk add --no-cache \
@@ -30,6 +31,9 @@ RUN apk add --no-cache \
         libevent-dev \
         openssl-dev \
         libmicrohttpd-dev \
+ && if [ "${WITH_EBPF}" = ON ] || \
+       { [ "${WITH_EBPF}" = AUTO ] && apk add --simulate clang bpftool libbpf-dev pkgconf >/dev/null 2>&1; }; then \
+        apk add --no-cache clang bpftool libbpf-dev pkgconf; fi \
  && if [ "${coturn_slim}" != 'yes' ]; then true \
  && apk add --no-cache \
         postgresql-dev mariadb-connector-c-dev sqlite-dev \
@@ -67,7 +71,14 @@ RUN if [ "${coturn_git_ref}" != 'HEAD' ]; then true \
  && true; fi
 
 # Build Coturn from sources.
-RUN CFLAGS="-O3" ./configure --prefix=/usr \
+RUN ebpf_flag="" \
+ && case "${WITH_EBPF}" in \
+        AUTO) ;; \
+        ON) ebpf_flag=--enable-ebpf ;; \
+        OFF) ebpf_flag=--disable-ebpf ;; \
+        *) echo "WITH_EBPF expects AUTO, ON, or OFF" >&2; exit 1 ;; \
+    esac \
+ && CFLAGS="-O3" ./configure --prefix=/usr ${ebpf_flag} \
                 --turndbdir=/var/lib/coturn \
                 --disable-rpath \
                 --sysconfdir=/etc/coturn \
@@ -137,7 +148,8 @@ RUN apk update \
 COPY --from=dist-coturn /out/ /
 
 # Allow non-root using privileged ports.
-RUN apk add --no-cache libcap \
+RUN if ldd /usr/bin/turnserver 2>&1 | grep -q libbpf; then apk add --no-cache libbpf; fi \
+ && apk add --no-cache libcap \
  && setcap CAP_NET_BIND_SERVICE=+ep /usr/bin/turnserver \
  # Cleanup unnecessary stuff.
  && apk del libcap \
