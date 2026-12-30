@@ -7,8 +7,8 @@
 # would have produced from a session: the success response and its
 # XOR-MAPPED-ADDRESS, the 420 UNKNOWN-ATTRIBUTES list, the attributes ICE
 # clients attach (USERNAME/PRIORITY/MESSAGE-INTEGRITY/FINGERPRINT are accepted
-# without authentication), and the RFC 5780 probes, which must still reach the
-# relay because only it owns the alternate sockets.
+# without authentication), and the RFC 5780 attributes. CHANGE-REQUEST still
+# reaches the relay because only it owns the alternate sockets.
 #
 # Usage: stateless_binding_probe.py <host> <port> [mode]
 #   mode: wire (default) | silent | challenge | flood <count>
@@ -150,7 +150,7 @@ def wire(host, port):
             print(f"FAIL: {label}: type={typ:#x} err={errcode(aa)}")
             ok = False
         else:
-            print(f"OK: {label} reaches the relay: success")
+            print(f"OK: {label}: success")
 
     return 0 if ok else 2
 

@@ -138,4 +138,37 @@ else
     exit 1
 fi
 
+if command -v python3 >/dev/null 2>&1; then
+    for probe in primary change-origin legacy-primary legacy-change-origin; do
+        legacy_flag=()
+        if [[ "$probe" == legacy-* ]]; then
+            legacy_flag=(--rfc3489-compatibility)
+        fi
+        kill "$turnserver_pid" 2>/dev/null
+        wait "$turnserver_pid" 2>/dev/null
+        turnserver_pid=""
+        : > "$TURNSERVER_LOG"
+        "$BINDIR/turnserver" \
+            --use-auth-secret --static-auth-secret=secret --realm=north.gov \
+            --allow-loopback-peers --rfc5780 --no-tls \
+            --unauthorized-ratelimit --unauthorized-ratelimit-rps=1 \
+            "${legacy_flag[@]}" \
+            --listening-ip=$PRIMARY_IP --listening-ip=$ALT_IP \
+            --min-port=49152 --max-port=49300 \
+            --log-file=stdout > "$TURNSERVER_LOG" 2>&1 &
+        turnserver_pid="$!"
+        wait_for_turnserver || exit 1
+
+        echo "Running padded Binding reply rate limit ($probe)"
+        if ! python3 scripts/rfc5780_padding_ratelimit.py "$PRIMARY_IP" "$STUN_PORT" "$probe" \
+            || ! grep -q 'unauthorized-response rate-limit exceeded from' "$TURNSERVER_LOG"; then
+            echo "FAIL: padded Binding responses were not rate-limited ($probe)"
+            tail -30 "$TURNSERVER_LOG"
+            exit 1
+        fi
+    done
+else
+    echo "SKIP: python3 not available (padded Binding reply rate limit)"
+fi
+
 exit 0
