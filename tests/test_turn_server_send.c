@@ -1535,6 +1535,31 @@ static void test_connect_checks_first_peer_when_duplicate_is_allowed(void) {
   TEST_ASSERT_EQUAL_INT(403, error);
 }
 
+/* Anyone can send a ConnectionBind, so an error must leave the connection to its owner. */
+static void test_failed_connection_bind_keeps_the_connection(void) {
+  const uint8_t wire_id[4] = {0x01, 0x02, 0x03, 0x04};
+  tcp_connection_id id;
+  memcpy(&id, wire_id, sizeof(id));
+
+  authenticate_session();
+  tcp_connection connection = {.id = id, .state = TC_STATE_PEER_CONNECTED, .owner = &ss.alloc};
+  ur_map *connections = ur_map_create();
+  ur_map_put(connections, (ur_map_key_type)id, (ur_map_value_type)&connection);
+  server.tcp_relay_connections = connections;
+
+  make_connection_bind(OTHER_REALM);
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  ioa_socket data_socket = {.family = AF_INET, .st = TCP_SOCKET};
+  TEST_ASSERT_EQUAL_INT(
+      -1, turnserver_accept_tcp_client_data_connection(&server, id, &tid, &data_socket, 0, &in_buffer, 0));
+  TEST_ASSERT_EQUAL_PTR(&connection, get_tcp_connection_by_id(connections, id));
+
+  server.tcp_relay_connections = NULL;
+  ur_map_free(&connections);
+}
+
 static uint64_t routed_connection_id;
 static int capture_connection_bind_route(turnserver_id id, uint64_t cid, stun_tid *tid, ioa_socket_handle socket,
                                          int integrity, MESSAGE_TO_RELAY_TYPE type, ioa_net_data *data, int resume) {
@@ -2820,6 +2845,7 @@ int main(void) {
   RUN_TEST(test_origin_consistency_checks_first_duplicate);
   RUN_TEST(test_connect_checks_first_peer_when_duplicate_is_allowed);
   RUN_TEST(test_connection_bind_routes_first_connection_id);
+  RUN_TEST(test_failed_connection_bind_keeps_the_connection);
   RUN_TEST(test_refresh_uses_first_lifetime);
   RUN_TEST(test_refresh_routes_first_mobility_ticket);
   RUN_TEST(test_allocate_changed_origin_reloads_credentials_in_selected_realm);
