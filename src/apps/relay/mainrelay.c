@@ -2616,7 +2616,7 @@ static void set_option(int c, char *value) {
             TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "-X : Wrong address format: %s\n", div);
           } else {
             ioa_addr_add_mapping(&apub, &apriv);
-            if (add_ip_list_range((const char *)div, NULL, &turn_params.ip_whitelist) == 0) {
+            if (check_new_ip_list_range(div) == 0 && add_ip_list_range(div, NULL, &turn_params.ip_whitelist) == 0) {
               TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Whitelisting external-ip private part: %s\n", div);
             }
           }
@@ -2874,7 +2874,7 @@ static void set_option(int c, char *value) {
     add_udp_alternate_server(value);
     break;
   case ALLOWED_PEER_IPS:
-    if (add_ip_list_range(value, NULL, &turn_params.ip_whitelist) == 0) {
+    if (check_new_ip_list_range(value) == 0 && add_ip_list_range(value, NULL, &turn_params.ip_whitelist) == 0) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "White listing: %s\n", value);
     } else {
       /* Fail closed: a malformed allowed-peer-ips entry must abort startup so the operator
@@ -2886,7 +2886,7 @@ static void set_option(int c, char *value) {
     }
     break;
   case DENIED_PEER_IPS:
-    if (add_ip_list_range(value, NULL, &turn_params.ip_blacklist) == 0) {
+    if (check_new_ip_list_range(value) == 0 && add_ip_list_range(value, NULL, &turn_params.ip_blacklist) == 0) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "Black listing: %s\n", value);
     } else {
       /* Fail closed: a malformed denied-peer-ips entry would otherwise leave intended

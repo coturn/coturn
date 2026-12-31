@@ -104,6 +104,25 @@ static void test_policy_writes_require_superuser(void) {
   TEST_ASSERT_EQUAL_INT(37, realm.options.perf_options.max_bps);
 }
 
+/* A malformed range can not be added, but a stored one can still be deleted. */
+static void test_malformed_peer_ranges_are_not_added(void) {
+  const char *ranges[] = {"10.0.0.0-", "-10.0.0.0", "10.0.0.9-10.0.0.1", "10.0.0.0-2001:db8::1"};
+  char path[128];
+  account.as_realm[0] = 0;
+  for (size_t i = 0; i < sizeof(ranges) / sizeof(ranges[0]); ++i) {
+    writes = 0;
+    snprintf(path, sizeof(path), "/update?aip=%s&aipk=denied&aipr=alpha", ranges[i]);
+    dispatch(path);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, writes, ranges[i]);
+    snprintf(path, sizeof(path), "/update?dip=%s&dipk=denied&dipr=alpha", ranges[i]);
+    dispatch(path);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, writes, ranges[i]);
+  }
+  writes = 0;
+  dispatch("/update?aip=10.0.0.1-10.0.0.9&aipk=denied&aipr=alpha");
+  TEST_ASSERT_EQUAL_INT(1, writes);
+}
+
 static void test_scope_from_authenticated_account(void) {
   dispatch("/ps?realm=beta&cs=000042");
   TEST_ASSERT_EQUAL_UINT64(42, queued);
@@ -204,6 +223,7 @@ int main(void) {
   RUN_TEST(test_log_request_line_neutralizes_control_bytes);
   RUN_TEST(test_account_throttle_survives_source_rotation);
   RUN_TEST(test_policy_writes_require_superuser);
+  RUN_TEST(test_malformed_peer_ranges_are_not_added);
   RUN_TEST(test_scope_from_authenticated_account);
   RUN_TEST(test_invalid_ids);
   RUN_TEST(test_peer_controls_follow_role);

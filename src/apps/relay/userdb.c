@@ -1401,6 +1401,41 @@ int check_ip_list_range(const char *range0) {
   return 0;
 }
 
+/* Stricter check for a range that an operator enters now. Rows that are already in
+ * the database keep their meaning, dropping a denied one would open it. */
+int check_new_ip_list_range(const char *range) {
+  const char *separator = strchr(range, '-');
+  const char first = range[strspn(range, " ")];
+
+  /* make_ioa_addr() reads an empty string as 0.0.0.0, which means "no bound". */
+  if (!first || first == '-' || (separator && !separator[1 + strspn(separator + 1, " ")])) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Empty address in the range: '%s'\n", range);
+    return -1;
+  }
+
+  /* make_ioa_addr() copies each endpoint into a 257-byte buffer. */
+  if ((separator ? (size_t)(separator - range) : strlen(range)) > 256 ||
+      (separator && strlen(separator + 1) > 256)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Address too long in the range: '%s'\n", range);
+    return -1;
+  }
+
+  ip_range_list_t list = {NULL, 0};
+  if (add_ip_list_range(range, NULL, &list) < 0) {
+    return -1;
+  }
+  const ioa_addr min = list.rs[0].enc.min;
+  const ioa_addr max = list.rs[0].enc.max;
+  free(list.rs);
+
+  if (min.ss.sa_family != max.ss.sa_family || (!addr_any(&max) && !addr_less_eq(&min, &max))) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR,
+                  "Wrong address range: %s (both ends must be of the same IP version, the lower one first)\n", range);
+    return -1;
+  }
+  return 0;
+}
+
 /////////// REALM //////////////
 
 void reread_realms(void) {
