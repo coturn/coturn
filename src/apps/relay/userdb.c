@@ -1359,7 +1359,17 @@ int add_ip_list_range(const char *range0, const char *realm, ip_range_list_t *li
     *separator = '-';
   }
 
-  append_ip_range(list, range, realm, &min, &max);
+  if (!addr_any(&min) && !addr_any(&max) && min.ss.sa_family == AF_INET && max.ss.sa_family == AF_INET6) {
+    /* Preserve the legacy family-ordered span as two same-family ranges. */
+    ioa_addr v4_max = {0}, v6_min = {0};
+    v4_max.s4.sin_family = AF_INET;
+    v4_max.s4.sin_addr.s_addr = 0xffffffff;
+    v6_min.s6.sin6_family = AF_INET6;
+    append_ip_range(list, range, realm, &min, &v4_max);
+    append_ip_range(list, range, realm, &v6_min, &max);
+  } else {
+    append_ip_range(list, range, realm, &min, &max);
+  }
   free(range);
   return 0;
 }
@@ -1425,9 +1435,10 @@ int check_new_ip_list_range(const char *range) {
   }
   const ioa_addr min = list.rs[0].enc.min;
   const ioa_addr max = list.rs[0].enc.max;
+  const int mixed_family = list.ranges_number != 1;
   free(list.rs);
 
-  if (min.ss.sa_family != max.ss.sa_family || (!addr_any(&max) && !addr_less_eq(&min, &max))) {
+  if (mixed_family || min.ss.sa_family != max.ss.sa_family || (!addr_any(&max) && !addr_less_eq(&min, &max))) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR,
                   "Wrong address range: %s (both ends must be of the same IP version, the lower one first)\n", range);
     return -1;
