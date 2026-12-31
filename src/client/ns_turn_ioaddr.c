@@ -520,7 +520,10 @@ bool ioa_addr_get_embedded_ipv4(const ioa_addr *addr, ioa_addr *embedded) {
 int ioa_addr_in_range(const ioa_addr_range *range, const ioa_addr *addr) {
 
   if (range && addr) {
-    /* Only an unset bound is unbounded; :: and 0.0.0.0 are explicit addresses. */
+    /* A singleton unspecified address retains the legacy all-peers meaning. */
+    if (addr_any(&(range->min)) && addr_any(&(range->max))) {
+      return 1;
+    }
     int range_family = range->min.ss.sa_family;
     if (range_family == 0) {
       range_family = range->max.ss.sa_family;
@@ -539,8 +542,8 @@ int ioa_addr_in_range(const ioa_addr_range *range, const ioa_addr *addr) {
     if (range_family != 0 && addr->ss.sa_family != range_family) {
       return 0;
     }
-    if (range->min.ss.sa_family == 0 || addr_less_eq(&(range->min), addr)) {
-      if (range->max.ss.sa_family == 0) {
+    if (addr_any(&(range->min)) || addr_less_eq(&(range->min), addr)) {
+      if (addr_any(&(range->max))) {
         return 1;
       } else {
         return addr_less_eq(addr, &(range->max));

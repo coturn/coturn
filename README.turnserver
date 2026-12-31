@@ -701,9 +701,10 @@ Options with values:
 			machines reachable by the turn server, but would otherwise be unreachable from the
 			internet (e.g. when the turn server is sitting behind a NAT). The 'white" and "black" peer
 			IP ranges can also be dynamically changed in the database.
-			A range matches only addresses of the same IP version. An explicit
-			0.0.0.0 or :: is a single address, not a wildcard. To cover both
-			versions, configure separate IPv4 and IPv6 ranges.
+			A range matches only addresses of the same IP version. A zero endpoint
+			leaves that bound open within its version. A lone denied-peer-ip=0.0.0.0
+			or :: retains the legacy deny-all meaning; the same allowed-peer-ip entry
+			does not override deny rules. Use separate ranges to cover both versions.
 			An IPv4-embedded IPv6 peer needs an IPv4 allow rule to override an
 			IPv4 deny rule; an IPv6 allow range does not provide that exception.
 			The allowed/denied addresses (white/black lists) rules are very simple:

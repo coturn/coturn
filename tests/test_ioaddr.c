@@ -250,7 +250,7 @@ static void test_in_range_zero_bound_stays_in_its_address_family(void) {
   TEST_ASSERT_FALSE(ioa_addr_in_range(&range, &peer));
 }
 
-static void test_in_range_explicit_zero_is_an_address(void) {
+static void test_in_range_unspecified_singleton_matches_every_family(void) {
   const char *zero[] = {"0.0.0.0", "::"};
   const char *other[] = {"10.1.2.3", "2001:db8::1"};
 
@@ -262,7 +262,7 @@ static void test_in_range_explicit_zero_is_an_address(void) {
     TEST_ASSERT_TRUE_MESSAGE(ioa_addr_in_range(&range, &endpoint), zero[i]);
     for (size_t j = 0; j < sizeof(other) / sizeof(other[0]); ++j) {
       make_addr(other[j], &peer);
-      TEST_ASSERT_FALSE_MESSAGE(ioa_addr_in_range(&range, &peer), other[j]);
+      TEST_ASSERT_TRUE_MESSAGE(ioa_addr_in_range(&range, &peer), other[j]);
     }
   }
 }
@@ -358,7 +358,7 @@ int main(void) {
   RUN_TEST(test_in_range_native_ipv6_non_prefix_aligned);
   RUN_TEST(test_in_range_native_ipv6_wide_span);
   RUN_TEST(test_in_range_zero_bound_stays_in_its_address_family);
-  RUN_TEST(test_in_range_explicit_zero_is_an_address);
+  RUN_TEST(test_in_range_unspecified_singleton_matches_every_family);
   RUN_TEST(test_in_range_unset_bounds_still_match_every_family);
   RUN_TEST(test_is_loopback_all_ipv4_in_ipv6_encodings);
   RUN_TEST(test_is_multicast_and_zero_through_nat64);
