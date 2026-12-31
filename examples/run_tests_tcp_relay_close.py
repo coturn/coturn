@@ -70,6 +70,61 @@ def read_to_end(sock, pause=0.0):
     return bytes(data)
 
 
+class TlsSocket:
+    """ssl.SSLSocket cannot send close_notify and go on reading, so drive the TLS state by hand."""
+
+    def __init__(self, sock):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        self.sock, self.incoming, self.outgoing = sock, ssl.MemoryBIO(), ssl.MemoryBIO()
+        self.tls = context.wrap_bio(self.incoming, self.outgoing)
+        self.run(self.tls.do_handshake)
+
+    def flush(self):
+        if data := self.outgoing.read():
+            self.sock.sendall(data)
+
+    def run(self, operation, *args):
+        while True:
+            try:
+                result = operation(*args)
+                self.flush()
+                return result
+            except ssl.SSLWantReadError:
+                self.flush()
+            if chunk := self.sock.recv(65536):
+                self.incoming.write(chunk)
+            else:
+                self.incoming.write_eof()
+
+    def sendall(self, data):
+        self.run(self.tls.write, data)
+
+    def recv(self, size):
+        try:
+            return self.run(self.tls.read, size)
+        except ssl.SSLZeroReturnError:
+            return b""
+
+    def shutdown(self, _how):
+        try:
+            self.tls.unwrap()
+        except ssl.SSLWantReadError:
+            pass  # there is no close_notify from the server yet
+        self.flush()
+        self.sock.shutdown(socket.SHUT_WR)
+
+    def close(self):
+        self.sock.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
 class Client:
     def __init__(self, port, tls):
         self.port, self.tls = port, tls
@@ -84,10 +139,7 @@ class Client:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, receive_buffer)
         sock.connect(("127.0.0.1", self.port))
         if self.tls:
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-            sock = context.wrap_socket(sock)
+            return TlsSocket(sock)
         return sock
 
     def bind(self, connection_id, receive_buffer=None):
@@ -128,6 +180,36 @@ def check_peer_closes_while_client_sends(client):
             if len(received) < len(PAYLOAD) // 2:
                 data.sendall(b"request")
     assert received == PAYLOAD, f"client received {len(received)} of {len(PAYLOAD)} bytes"
+
+
+def check_half_closed_client(client, size, peer_closes, pause=0):
+    data, peer = client.open(receive_buffer=8192)
+    with data, peer:
+        peer.sendall(PAYLOAD[:size])
+        if peer_closes:
+            peer.close()
+        time.sleep(0.2)
+        data.shutdown(socket.SHUT_WR)
+        received = read_to_end(data, pause)
+    assert received == PAYLOAD[:size], f"client received {len(received)} of {size} bytes"
+
+
+def check_client_half_closes_while_draining(client):
+    check_half_closed_client(client, len(PAYLOAD), peer_closes=True, pause=0.001)
+
+
+def check_client_half_closes_after_the_peer(client):
+    # Small enough for the server to see the peer's close first.
+    check_half_closed_client(client, 128 * 1024, peer_closes=True)
+
+
+def check_half_closed_client_with_an_idle_peer(client):
+    check_half_closed_client(client, len(PAYLOAD), peer_closes=False)
+
+
+def check_half_closed_client_with_a_small_answer(client):
+    # Fits in the kernel's send buffer, but not in the client's receive buffer.
+    check_half_closed_client(client, 30000, peer_closes=False)
 
 
 def check_reconnect_while_draining(client):
@@ -203,6 +285,10 @@ def main():
                 for check in (
                     check_peer_closes_first,
                     check_peer_closes_while_client_sends,
+                    check_client_half_closes_while_draining,
+                    check_client_half_closes_after_the_peer,
+                    check_half_closed_client_with_an_idle_peer,
+                    check_half_closed_client_with_a_small_answer,
                     check_reconnect_while_draining,
                     check_client_leaves_while_draining,
                     check_peer_closes_before_bind,

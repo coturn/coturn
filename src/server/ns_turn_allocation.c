@@ -626,6 +626,7 @@ void delete_tcp_connection(tcp_connection *tc) {
 
   IOA_EVENT_DEL(tc->peer_conn_timeout);
   IOA_EVENT_DEL(tc->conn_bind_timeout);
+  IOA_EVENT_DEL(tc->half_closed_timeout);
   allocation *a = (allocation *)(tc->owner);
   if (a) {
     ur_map *map = a->tcp_connections;

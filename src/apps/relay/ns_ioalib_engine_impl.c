@@ -180,6 +180,11 @@ static int socket_udp_read_batch_recvmmsg(ioa_socket_handle s, int *last_len);
 
 static const int tcp_congestion_control = 1;
 
+/* A client that sent close_notify can still receive what is left to flush. */
+static bool is_ssl_shut_down(ioa_socket_handle s, const SSL *ssl) {
+  return (SSL_get_shutdown(ssl) & (s->close_after_flush ? SSL_SENT_SHUTDOWN : ~0)) != 0;
+}
+
 static int bufferevent_enabled(struct bufferevent *bufev, short flags) {
   return (bufferevent_get_enabled(bufev) & flags);
 }
@@ -3433,6 +3438,52 @@ void close_ioa_socket_after_processing_if_necessary(ioa_socket_handle s) {
   }
 }
 
+static void half_closed_client_timeout_handler(ioa_engine_handle e, void *arg) {
+  UNUSED_ARG(e);
+  tcp_connection *tc = (tcp_connection *)arg;
+  if (evbuffer_get_length(bufferevent_get_output(tc->client_s->bev)) == 0) {
+    delete_tcp_connection(tc);
+  }
+}
+
+static void start_half_closed_client_timer(tcp_connection *tc) {
+  IOA_EVENT_DEL(tc->half_closed_timeout);
+  tc->half_closed_timeout = set_ioa_timer(tc->client_s->e, TCP_HALF_CLOSED_TIMEOUT, 0,
+                                          half_closed_client_timeout_handler, tc, 0, "half_closed_client_timeout");
+}
+
+/* Can delete the connection. */
+static void read_more_for_half_closed_client(tcp_connection *tc) {
+  start_half_closed_client_timer(tc);
+  /* Backpressure from the client may have paused the peer. */
+  bufferevent_enable(tc->peer_s->bev, EV_READ);
+  socket_input_handler_bev(tc->peer_s->bev, tc->peer_s);
+}
+
+static bool has_unread_data(ioa_socket_handle s) {
+  char byte;
+  return s && s->bev && (evbuffer_get_length(bufferevent_get_input(s->bev)) > 0 || recv(s->fd, &byte, 1, MSG_PEEK) > 0);
+}
+
+/* The client sent its FIN, but it may still be reading: keep the connection while it has data to receive.
+ * Returns false if nothing is pending and the connection can be deleted now. */
+static bool turn_drain_half_closed_client(tcp_connection *tc) {
+  ioa_socket_handle client_s = tc->client_s;
+  turn_close_ioa_socket_after_flush(client_s);
+  const bool flushed = evbuffer_get_length(bufferevent_get_output(client_s->bev)) == 0;
+  if (flushed && !tc->half_closed_timeout && !has_unread_data(tc->peer_s)) {
+    return false;
+  }
+  /* libevent stops writing to a TLS connection when it reads the EOF. */
+  bufferevent_enable(client_s->bev, EV_WRITE);
+  if (!flushed && tc->peer_s) {
+    start_half_closed_client_timer(tc);
+  } else if (flushed && !tc->half_closed_timeout) {
+    read_more_for_half_closed_client(tc);
+  }
+  return true;
+}
+
 static void socket_output_handler_bev(struct bufferevent *bev, void *arg) {
 
   if (bev && arg) {
@@ -3442,6 +3493,11 @@ static void socket_output_handler_bev(struct bufferevent *bev, void *arg) {
     }
     if (s->magic == SOCKET_MAGIC && !s->done && s->bev == bev && s->close_after_flush &&
         evbuffer_get_length(bufferevent_get_output(bev)) == 0) {
+      tcp_connection *tc = s->sub_session;
+      if (tc && s == tc->client_s && tc->peer_s && tc->peer_s->bev) {
+        read_more_for_half_closed_client(tc);
+        return;
+      }
       s->tobeclosed = 1;
       close_ioa_socket_after_processing_if_necessary(s);
       return;
@@ -3598,6 +3654,11 @@ static void eventcb_bev(struct bufferevent *bev, short events, void *arg) {
                       "!!! %s: closed socket: %p (1): done=%d, fd=%d, br=%d, st=%d, sat=%d, tbc=%d\n", __FUNCTION__, s,
                       (int)s->done, (int)s->fd, s->broken, s->st, s->sat, s->tobeclosed);
         TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "!!! %s socket: %p was closed\n", __FUNCTION__, s);
+        return;
+      }
+
+      if ((events & BEV_EVENT_EOF) && s->sub_session && s == s->sub_session->client_s &&
+          turn_drain_half_closed_client(s->sub_session)) {
         return;
       }
 
@@ -4334,7 +4395,7 @@ int send_data_from_ioa_socket_nbh(ioa_socket_handle s, ioa_addr *dest_addr, ioa_
       if (s->st == TLS_SOCKET) {
 #if TLS_SUPPORTED
         SSL *ctx = bufferevent_openssl_get_ssl(s->bev);
-        if (!ctx || SSL_get_shutdown(ctx)) {
+        if (!ctx || is_ssl_shut_down(s, ctx)) {
           s->tobeclosed = 1;
           ret = 0;
         }
@@ -4625,7 +4686,7 @@ int ioa_socket_tobeclosed(ioa_socket_handle s) {
       log_socket_event(s, "socket fd<0", 0);
       return 1;
     } else if (s->ssl) {
-      if (SSL_get_shutdown(s->ssl)) {
+      if (is_ssl_shut_down(s, s->ssl)) {
         s->tobeclosed = 1;
         log_socket_event(s, "socket SSL shutdown", 0);
         return 1;
