@@ -918,6 +918,29 @@ static void test_create_permission_reads_the_denied_range_under_the_lock(void) {
   TEST_ASSERT_NOT_NULL(strstr(last_log, DENIED_RANGE));
 }
 
+static void test_create_permission_ipv6_allow_does_not_override_ipv4_deny(void) {
+  ioa_addr min = {0}, max = {0}, peer = {0};
+  ip_range_t allowed_range = {0};
+  ip_range_t blocked_range = {0};
+  ip_range_list_t allowed_list = {&allowed_range, 1};
+  ip_range_list_t blocked_list = {&blocked_range, 1};
+
+  make_addr(&min, "::", 0);
+  make_addr(&max, "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 0);
+  ioa_addr_range_set(&allowed_range.enc, &min, &max);
+  make_addr(&min, "10.0.0.0", 0);
+  make_addr(&max, "10.255.255.255", 0);
+  ioa_addr_range_set(&blocked_range.enc, &min, &max);
+  server.ip_whitelist = &allowed_list;
+  server.ip_blacklist = &blocked_list;
+
+  make_addr(&peer, "10.1.2.3", PEER_PORT_A);
+  msg_begin(STUN_METHOD_CREATE_PERMISSION, false);
+  msg_add_peer(&peer);
+  msg_finish();
+  TEST_ASSERT_EQUAL_INT(403, run_create_permission(NULL));
+}
+
 /* A channel number in the strict RFC 8656 Section 12 range. */
 #define TEST_CHANNEL_NUMBER (0x4001)
 
@@ -2712,6 +2735,7 @@ int main(void) {
   RUN_TEST(test_create_permission_ignores_the_port);
   RUN_TEST(test_create_permission_without_peer_address_is_rejected);
   RUN_TEST(test_create_permission_reads_the_denied_range_under_the_lock);
+  RUN_TEST(test_create_permission_ipv6_allow_does_not_override_ipv4_deny);
   RUN_TEST(test_channel_bind_binds_the_peer_address);
   RUN_TEST(test_channel_bind_without_a_valid_allocation_reports_mismatch);
   RUN_TEST(test_channel_bind_uses_first_of_duplicate_peer_addresses);

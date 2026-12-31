@@ -520,24 +520,27 @@ bool ioa_addr_get_embedded_ipv4(const ioa_addr *addr, ioa_addr *embedded) {
 int ioa_addr_in_range(const ioa_addr_range *range, const ioa_addr *addr) {
 
   if (range && addr) {
+    /* Only an unset bound is unbounded; :: and 0.0.0.0 are explicit addresses. */
+    int range_family = range->min.ss.sa_family;
+    if (range_family == 0) {
+      range_family = range->max.ss.sa_family;
+    }
+    if (range->max.ss.sa_family != 0 && range->max.ss.sa_family != range_family) {
+      return 0;
+    }
     /* Reduce every IPv4-in-IPv6 encoding (IPv4-mapped, IPv4-compatible, 6to4,
      * NAT64) to its embedded IPv4 before comparing against an AF_INET range, so
      * an attacker cannot dodge an IPv4 denied-peer-ip range by re-encoding the
      * same target address. */
-    ioa_addr embedded;
-    if (addr->ss.sa_family == AF_INET6) {
-      /* int, not sa_family_t: this path is now compiled on Windows too, where
-       * MinGW does not define sa_family_t. */
-      int range_family = range->min.ss.sa_family;
-      if (range_family == 0) {
-        range_family = range->max.ss.sa_family;
-      }
-      if (range_family == AF_INET && ioa_addr_get_embedded_ipv4(addr, &embedded)) {
-        addr = &embedded;
-      }
+    ioa_addr embedded = {0};
+    if (addr->ss.sa_family == AF_INET6 && range_family == AF_INET && ioa_addr_get_embedded_ipv4(addr, &embedded)) {
+      addr = &embedded;
     }
-    if (addr_any(&(range->min)) || addr_less_eq(&(range->min), addr)) {
-      if (addr_any(&(range->max))) {
+    if (range_family != 0 && addr->ss.sa_family != range_family) {
+      return 0;
+    }
+    if (range->min.ss.sa_family == 0 || addr_less_eq(&(range->min), addr)) {
+      if (range->max.ss.sa_family == 0) {
         return 1;
       } else {
         return addr_less_eq(addr, &(range->max));
