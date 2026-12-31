@@ -1802,6 +1802,28 @@ static void https_finish_page(struct str_buffer *sb, ioa_socket_handle s, int cc
   str_buffer_free(sb);
 }
 
+bool ioa_is_own_service(ioa_engine_handle e, const ioa_addr *addr) {
+  UNUSED_ARG(e);
+
+  const int port = addr_get_port(addr);
+  if (!(use_cli && port == cli_port) && !(use_web_admin && port == web_admin_port) &&
+      !(turn_params.prometheus && port == turn_params.prometheus_port)) {
+    return false;
+  }
+
+  /* The exporter listens on every address by default, so ask the system if this one is local. */
+  ioa_addr local = {0};
+  addr_cpy(&local, addr);
+  addr_set_port(&local, 0);
+  const evutil_socket_t fd = socket(local.ss.sa_family, ADMIN_STREAM_SOCKET_TYPE, ADMIN_STREAM_SOCKET_PROTOCOL);
+  if (fd < 0) {
+    return true;
+  }
+  const bool is_local = addr_bind(fd, &local, 1, 0, TCP_SOCKET) == 0;
+  socket_closesocket(fd);
+  return is_local;
+}
+
 static AS_FORM get_form(const char *path) {
   if (path) {
     size_t i = 0;

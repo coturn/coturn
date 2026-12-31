@@ -201,6 +201,33 @@ static void test_origin_post_requires_superuser(void) {
   TEST_ASSERT_EQUAL_INT(0, writes);
 }
 
+static bool is_own_service(const char *ip, uint16_t port) {
+  ioa_addr addr = {0};
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)ip, port, &addr));
+  return ioa_is_own_service(NULL, &addr);
+}
+
+static void test_own_service_is_a_local_address_with_a_service_port(void) {
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", 9641));
+  turn_params.prometheus = true;
+  turn_params.prometheus_port = 9641;
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.1", 9641));
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", 9642));
+  /* A peer elsewhere can use the same port. */
+  TEST_ASSERT_FALSE(is_own_service("203.0.113.1", 9641));
+  turn_params.prometheus = false;
+
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", WEB_ADMIN_DEFAULT_PORT));
+  use_web_admin = 1;
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.1", WEB_ADMIN_DEFAULT_PORT));
+  use_web_admin = 0;
+
+  use_cli = true;
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.1", CLI_DEFAULT_PORT));
+  use_cli = false;
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", CLI_DEFAULT_PORT));
+}
+
 static void test_invalid_ids(void) {
   dispatch("/ps?cs=42x");
   dispatch("/ps?cs=-1");
@@ -257,6 +284,7 @@ int main(void) {
   RUN_TEST(test_malformed_peer_ranges_are_not_added);
   RUN_TEST(test_legacy_mixed_family_peer_range_is_normalized);
   RUN_TEST(test_scope_from_authenticated_account);
+  RUN_TEST(test_own_service_is_a_local_address_with_a_service_port);
   RUN_TEST(test_invalid_ids);
   RUN_TEST(test_peer_controls_follow_role);
   RUN_TEST(test_origin_post_requires_superuser);

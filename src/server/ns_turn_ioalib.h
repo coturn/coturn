@@ -191,6 +191,9 @@ void ioa_lock_blacklist(ioa_engine_handle e);
 void ioa_unlock_blacklist(ioa_engine_handle e);
 const ip_range_list_t *ioa_get_blacklist(ioa_engine_handle e);
 
+/* True if the CLI, the web admin or the Prometheus exporter of this process listens there. */
+bool ioa_is_own_service(ioa_engine_handle e, const ioa_addr *addr);
+
 ////////////////////////////////////////////
 
 /*

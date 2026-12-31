@@ -320,6 +320,14 @@ void ioa_unlock_blacklist(ioa_engine_handle e) {
   }
 }
 
+static bool peer_is_own_service;
+
+bool ioa_is_own_service(ioa_engine_handle e, const ioa_addr *addr) {
+  UNUSED_ARG(e);
+  UNUSED_ARG(addr);
+  return peer_is_own_service;
+}
+
 /* ---------------------------------------------------------------- *
  * Realms                                                            *
  * ---------------------------------------------------------------- */
@@ -1532,6 +1540,26 @@ static void test_connect_checks_first_peer_when_duplicate_is_allowed(void) {
   const uint8_t *reason = NULL;
   uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
   handle_turn_connect(&server, &ss, &tid, &error, &reason, unknown, &count, &in_buffer);
+  TEST_ASSERT_EQUAL_INT(403, error);
+}
+
+static void test_connect_to_own_service_is_forbidden(void) {
+  ioa_addr peer;
+  make_addr(&peer, PEER_A, PEER_PORT_A);
+  peer_is_own_service = true;
+  ss.is_tcp_relay = true;
+  msg_begin(STUN_METHOD_CONNECT, false);
+  msg_add_peer(&peer);
+  msg_finish();
+
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  int error = 0;
+  const uint8_t *reason = NULL;
+  uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
+  handle_turn_connect(&server, &ss, &tid, &error, &reason, unknown, &count, &in_buffer);
+  peer_is_own_service = false;
   TEST_ASSERT_EQUAL_INT(403, error);
 }
 
@@ -2819,6 +2847,7 @@ int main(void) {
   RUN_TEST(test_allocate_ignores_later_nonempty_mobility_ticket);
   RUN_TEST(test_origin_consistency_checks_first_duplicate);
   RUN_TEST(test_connect_checks_first_peer_when_duplicate_is_allowed);
+  RUN_TEST(test_connect_to_own_service_is_forbidden);
   RUN_TEST(test_connection_bind_routes_first_connection_id);
   RUN_TEST(test_refresh_uses_first_lifetime);
   RUN_TEST(test_refresh_routes_first_mobility_ticket);
