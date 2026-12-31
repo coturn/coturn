@@ -704,6 +704,8 @@ Options with values:
 			A range matches only addresses of the same IP version. An explicit
 			0.0.0.0 or :: is a single address, not a wildcard. To cover both
 			versions, configure separate IPv4 and IPv6 ranges.
+			An IPv4-embedded IPv6 peer needs an IPv4 allow rule to override an
+			IPv4 deny rule; an IPv6 allow range does not provide that exception.
 			The allowed/denied addresses (white/black lists) rules are very simple:
 			1) If there is no rule for an address, then it is allowed;
 			2) If there is an "allowed" rule that fits the address then it is allowed - no matter what;

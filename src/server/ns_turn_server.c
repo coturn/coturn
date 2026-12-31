@@ -379,11 +379,18 @@ static int good_peer_addr(turn_turnserver *server, const char *realm, ioa_addr *
       return 0;
     }
 
+    /* IPv6 allow ranges must not override IPv4 denies for embedded IPv4 peers. */
+    ioa_addr embedded_peer = {0};
+    const ioa_addr *allowed_peer = peer_addr;
+    if (ioa_addr_get_embedded_ipv4(peer_addr, &embedded_peer)) {
+      allowed_peer = &embedded_peer;
+    }
+
     if (server->ip_whitelist) {
       // White listing of addr ranges
       for (int i = server->ip_whitelist->ranges_number - 1; i >= 0; --i) {
         CHECK_REALM(server->ip_whitelist->rs[i].realm);
-        if (ioa_addr_in_range(&(server->ip_whitelist->rs[i].enc), peer_addr)) {
+        if (ioa_addr_in_range(&(server->ip_whitelist->rs[i].enc), allowed_peer)) {
           return 1;
         }
       }
@@ -397,7 +404,7 @@ static int good_peer_addr(turn_turnserver *server, const char *realm, ioa_addr *
         // White listing of addr ranges
         for (int i = wl->ranges_number - 1; i >= 0; --i) {
           CHECK_REALM(wl->rs[i].realm);
-          if (ioa_addr_in_range(&(wl->rs[i].enc), peer_addr)) {
+          if (ioa_addr_in_range(&(wl->rs[i].enc), allowed_peer)) {
             ioa_unlock_whitelist(server->e);
             return 1;
           }
