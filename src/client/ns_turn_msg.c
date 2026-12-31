@@ -1399,7 +1399,8 @@ void stun_tid_generate_in_message_str(uint8_t *buf, stun_tid *id) {
 turn_time_t stun_adjust_allocate_lifetime(turn_time_t lifetime, turn_time_t max_allowed_lifetime,
                                           turn_time_t max_lifetime) {
 
-  /* The configured maximum can be lower than the default lifetime. */
+  /* Intentional deviation from RFC 8656 (sections 7.2 and 8.2), which never grants
+   * less than the 600 second default: a lower configured maximum is honored. */
   const turn_time_t min_lifetime = (max_allowed_lifetime && (max_allowed_lifetime < STUN_MIN_ALLOCATE_LIFETIME))
                                        ? max_allowed_lifetime
                                        : STUN_MIN_ALLOCATE_LIFETIME;
