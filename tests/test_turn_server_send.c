@@ -292,9 +292,8 @@ ioa_socket_handle mp_get_socket(ioa_engine_handle e, int family) {
 }
 
 /* Engine-wide peer access lists, consulted by good_peer_addr() on the
- * CreatePermission and ChannelBind paths. Empty unless a test publishes a
- * denied list: the per-server lists in turn_turnserver are what the other
- * tests configure. */
+ * CreatePermission and ChannelBind paths. Empty unless a test publishes one. */
+static const ip_range_list_t *engine_whitelist;
 static const ip_range_list_t *engine_blacklist;
 
 /* Runs as the denied-list lock is released. A test uses it to stand in for the
@@ -303,7 +302,7 @@ static void (*on_blacklist_unlock)(void);
 
 const ip_range_list_t *ioa_get_whitelist(ioa_engine_handle e) {
   UNUSED_ARG(e);
-  return NULL;
+  return engine_whitelist;
 }
 
 const ip_range_list_t *ioa_get_blacklist(ioa_engine_handle e) {
@@ -395,6 +394,7 @@ void setUp(void) {
   mobility_register_fails = false;
   mobility_detached_closes = 0;
   mobility_attached = NULL;
+  engine_whitelist = NULL;
   engine_blacklist = NULL;
   on_blacklist_unlock = NULL;
   memset(last_realm_lookup, 0, sizeof(last_realm_lookup));
@@ -916,6 +916,88 @@ static void test_create_permission_reads_the_denied_range_under_the_lock(void) {
 
   TEST_ASSERT_EQUAL_INT(403, run_create_permission(NULL));
   TEST_ASSERT_NOT_NULL(strstr(last_log, DENIED_RANGE));
+}
+
+static void test_create_permission_ipv6_allow_does_not_override_ipv4_deny(void) {
+  ioa_addr min = {0}, max = {0}, peer = {0};
+  ip_range_t allowed_range = {0};
+  ip_range_t blocked_range = {0};
+  ip_range_list_t allowed_list = {&allowed_range, 1};
+  ip_range_list_t blocked_list = {&blocked_range, 1};
+
+  make_addr(&min, "10.0.0.0", 0);
+  make_addr(&max, "10.255.255.255", 0);
+  ioa_addr_range_set(&blocked_range.enc, &min, &max);
+  server.ip_whitelist = &allowed_list;
+  server.ip_blacklist = &blocked_list;
+
+  make_addr(&peer, "10.1.2.3", PEER_PORT_A);
+  const char *ipv6_max[] = {"::ffff", "2001:db8::ffff", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::"};
+  for (size_t i = 0; i < sizeof(ipv6_max) / sizeof(ipv6_max[0]); ++i) {
+    make_addr(&min, "::", 0);
+    make_addr(&max, ipv6_max[i], 0);
+    ioa_addr_range_set(&allowed_range.enc, &min, &max);
+    msg_begin(STUN_METHOD_CREATE_PERMISSION, false);
+    msg_add_peer(&peer);
+    msg_finish();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(403, run_create_permission(NULL), ipv6_max[i]);
+  }
+
+  make_addr(&min, "0.0.0.0", 0);
+  ioa_addr_range_set(&allowed_range.enc, &min, &min);
+  msg_begin(STUN_METHOD_CREATE_PERMISSION, false);
+  msg_add_peer(&peer);
+  msg_finish();
+  TEST_ASSERT_EQUAL_INT(403, run_create_permission(NULL));
+}
+
+static void test_create_permission_ipv6_deny_does_not_block_ipv4(void) {
+  ioa_addr min = {0}, max = {0}, peer = {0};
+  ip_range_t blocked_range = {0};
+  ip_range_list_t blocked_list = {&blocked_range, 1};
+  make_addr(&min, "::", 0);
+  make_addr(&max, "::ffff", 0);
+  ioa_addr_range_set(&blocked_range.enc, &min, &max);
+  server.ip_blacklist = &blocked_list;
+
+  make_addr(&peer, "10.1.2.3", PEER_PORT_A);
+  msg_begin(STUN_METHOD_CREATE_PERMISSION, false);
+  msg_add_peer(&peer);
+  msg_finish();
+  TEST_ASSERT_EQUAL_INT(0, run_create_permission(NULL));
+}
+
+static void test_embedded_ipv4_peer_does_not_use_ipv6_allow_to_bypass_ipv4_deny(void) {
+  ioa_addr min = {0}, max = {0}, peer = {0};
+  ip_range_t allowed_range = {0}, blocked_range = {0};
+  ip_range_list_t allowed_list = {&allowed_range, 1}, blocked_list = {&blocked_range, 1};
+  const char *encodings[] = {"::ffff:10.1.2.3", "::10.1.2.3", "2002:a01:203::", "64:ff9b::a01:203"};
+
+  make_addr(&min, "::", 0);
+  make_addr(&max, "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 0);
+  ioa_addr_range_set(&allowed_range.enc, &min, &max);
+  make_addr(&min, "10.0.0.0", 0);
+  make_addr(&max, "10.255.255.255", 0);
+  ioa_addr_range_set(&blocked_range.enc, &min, &max);
+  server.ip_whitelist = &allowed_list;
+  server.ip_blacklist = &blocked_list;
+
+  for (size_t i = 0; i < sizeof(encodings) / sizeof(encodings[0]); ++i) {
+    make_addr(&peer, encodings[i], PEER_PORT_A);
+    TEST_ASSERT_FALSE_MESSAGE(good_peer_addr(&server, NULL, &peer, ss.id), encodings[i]);
+  }
+
+  server.ip_whitelist = NULL;
+  engine_whitelist = &allowed_list;
+  for (size_t i = 0; i < sizeof(encodings) / sizeof(encodings[0]); ++i) {
+    make_addr(&peer, encodings[i], PEER_PORT_A);
+    TEST_ASSERT_FALSE_MESSAGE(good_peer_addr(&server, NULL, &peer, ss.id), encodings[i]);
+  }
+
+  make_addr(&min, "10.1.2.3", 0);
+  ioa_addr_range_set(&allowed_range.enc, &min, &min);
+  make_addr(&peer, "::ffff:10.1.2.3", PEER_PORT_A);
+  TEST_ASSERT_TRUE(good_peer_addr(&server, NULL, &peer, ss.id));
 }
 
 /* A channel number in the strict RFC 8656 Section 12 range. */
@@ -2712,6 +2794,9 @@ int main(void) {
   RUN_TEST(test_create_permission_ignores_the_port);
   RUN_TEST(test_create_permission_without_peer_address_is_rejected);
   RUN_TEST(test_create_permission_reads_the_denied_range_under_the_lock);
+  RUN_TEST(test_create_permission_ipv6_allow_does_not_override_ipv4_deny);
+  RUN_TEST(test_create_permission_ipv6_deny_does_not_block_ipv4);
+  RUN_TEST(test_embedded_ipv4_peer_does_not_use_ipv6_allow_to_bypass_ipv4_deny);
   RUN_TEST(test_channel_bind_binds_the_peer_address);
   RUN_TEST(test_channel_bind_without_a_valid_allocation_reports_mismatch);
   RUN_TEST(test_channel_bind_uses_first_of_duplicate_peer_addresses);
