@@ -925,9 +925,6 @@ static void test_create_permission_ipv6_allow_does_not_override_ipv4_deny(void) 
   ip_range_list_t allowed_list = {&allowed_range, 1};
   ip_range_list_t blocked_list = {&blocked_range, 1};
 
-  make_addr(&min, "::", 0);
-  make_addr(&max, "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 0);
-  ioa_addr_range_set(&allowed_range.enc, &min, &max);
   make_addr(&min, "10.0.0.0", 0);
   make_addr(&max, "10.255.255.255", 0);
   ioa_addr_range_set(&blocked_range.enc, &min, &max);
@@ -935,10 +932,39 @@ static void test_create_permission_ipv6_allow_does_not_override_ipv4_deny(void) 
   server.ip_blacklist = &blocked_list;
 
   make_addr(&peer, "10.1.2.3", PEER_PORT_A);
+  const char *ipv6_max[] = {"::ffff", "2001:db8::ffff", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::"};
+  for (size_t i = 0; i < sizeof(ipv6_max) / sizeof(ipv6_max[0]); ++i) {
+    make_addr(&min, "::", 0);
+    make_addr(&max, ipv6_max[i], 0);
+    ioa_addr_range_set(&allowed_range.enc, &min, &max);
+    msg_begin(STUN_METHOD_CREATE_PERMISSION, false);
+    msg_add_peer(&peer);
+    msg_finish();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(403, run_create_permission(NULL), ipv6_max[i]);
+  }
+
+  make_addr(&min, "0.0.0.0", 0);
+  ioa_addr_range_set(&allowed_range.enc, &min, &min);
   msg_begin(STUN_METHOD_CREATE_PERMISSION, false);
   msg_add_peer(&peer);
   msg_finish();
   TEST_ASSERT_EQUAL_INT(403, run_create_permission(NULL));
+}
+
+static void test_create_permission_ipv6_deny_does_not_block_ipv4(void) {
+  ioa_addr min = {0}, max = {0}, peer = {0};
+  ip_range_t blocked_range = {0};
+  ip_range_list_t blocked_list = {&blocked_range, 1};
+  make_addr(&min, "::", 0);
+  make_addr(&max, "::ffff", 0);
+  ioa_addr_range_set(&blocked_range.enc, &min, &max);
+  server.ip_blacklist = &blocked_list;
+
+  make_addr(&peer, "10.1.2.3", PEER_PORT_A);
+  msg_begin(STUN_METHOD_CREATE_PERMISSION, false);
+  msg_add_peer(&peer);
+  msg_finish();
+  TEST_ASSERT_EQUAL_INT(0, run_create_permission(NULL));
 }
 
 /* A channel number in the strict RFC 8656 Section 12 range. */
@@ -2736,6 +2762,7 @@ int main(void) {
   RUN_TEST(test_create_permission_without_peer_address_is_rejected);
   RUN_TEST(test_create_permission_reads_the_denied_range_under_the_lock);
   RUN_TEST(test_create_permission_ipv6_allow_does_not_override_ipv4_deny);
+  RUN_TEST(test_create_permission_ipv6_deny_does_not_block_ipv4);
   RUN_TEST(test_channel_bind_binds_the_peer_address);
   RUN_TEST(test_channel_bind_without_a_valid_allocation_reports_mismatch);
   RUN_TEST(test_channel_bind_uses_first_of_duplicate_peer_addresses);
