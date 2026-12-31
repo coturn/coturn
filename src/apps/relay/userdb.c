@@ -1413,6 +1413,13 @@ int check_new_ip_list_range(const char *range) {
     return -1;
   }
 
+  /* make_ioa_addr() copies each endpoint into a 257-byte buffer. */
+  if ((separator ? (size_t)(separator - range) : strlen(range)) > 256 ||
+      (separator && strlen(separator + 1) > 256)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Address too long in the range: '%s'\n", range);
+    return -1;
+  }
+
   ip_range_list_t list = {NULL, 0};
   if (add_ip_list_range(range, NULL, &list) < 0) {
     return -1;
