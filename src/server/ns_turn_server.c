@@ -5085,8 +5085,8 @@ static int create_relay_connection(turn_turnserver *server, ts_ur_super_session 
 
     if (lifetime < 1) {
       lifetime = STUN_DEFAULT_ALLOCATE_LIFETIME;
-    } else if (lifetime > (uint32_t) * (server->max_allocate_lifetime)) {
-      lifetime = (uint32_t) * (server->max_allocate_lifetime);
+    } else if (lifetime > (uint32_t)*(server->max_allocate_lifetime)) {
+      lifetime = (uint32_t)*(server->max_allocate_lifetime);
     }
 
     ioa_timer_handle ev = set_ioa_timer(server->e, lifetime, 0, client_ss_allocation_timeout_handler, newelem, 0,
@@ -5782,7 +5782,7 @@ bool turn_server_unauthenticated_reply_suppressed(turn_turnserver *server, const
   turn_ratelimit_verdict verdict = TURN_RATELIMIT_SENT;
 
   if (mode != TURN_RATELIMIT_OFF && src) {
-    const uint32_t limit = (uint32_t) * (server->ratelimit_unauthorized_requests_per_sec);
+    const uint32_t limit = (uint32_t)*(server->ratelimit_unauthorized_requests_per_sec);
     bool first_drop = false;
     bool first_collision = false;
     if (ratelimit_consume_address(src, limit, &first_drop, &first_collision)) {

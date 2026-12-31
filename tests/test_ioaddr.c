@@ -181,9 +181,10 @@ static void test_in_range_native_ipv6_non_prefix_aligned(void) {
   ioa_addr_range_set(&denied, &a, &b);
 
   const char *inside[] = {
-      "2001:db8::100",                  /* min endpoint          */
-      "2001:db8::101", "2001:db8::1ff", /* the byte15 > 0 gap */
-      "2001:db8::200",                  /* max endpoint          */
+      "2001:db8::100", /* min endpoint          */
+      "2001:db8::101",
+      "2001:db8::1ff", /* the byte15 > 0 gap */
+      "2001:db8::200", /* max endpoint          */
   };
   for (size_t i = 0; i < sizeof(inside) / sizeof(inside[0]); ++i) {
     ioa_addr peer = {0};
