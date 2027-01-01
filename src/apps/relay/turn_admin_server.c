@@ -1802,16 +1802,7 @@ static void https_finish_page(struct str_buffer *sb, ioa_socket_handle s, int cc
   str_buffer_free(sb);
 }
 
-bool ioa_is_own_service(ioa_engine_handle e, const ioa_addr *addr) {
-  UNUSED_ARG(e);
-
-  const int port = addr_get_port(addr);
-  if (!(use_cli && port == cli_port) && !(use_web_admin && port == web_admin_port) &&
-      !(turn_params.prometheus && port == turn_params.prometheus_port)) {
-    return false;
-  }
-
-  /* The exporter listens on every address by default, so ask the system if this one is local. */
+static bool is_local_address(const ioa_addr *addr) {
   ioa_addr local = {0};
   addr_cpy(&local, addr);
   addr_set_port(&local, 0);
@@ -1822,6 +1813,31 @@ bool ioa_is_own_service(ioa_engine_handle e, const ioa_addr *addr) {
   const bool is_local = addr_bind(fd, &local, 1, 0, TCP_SOCKET) == 0;
   socket_closesocket(fd);
   return is_local;
+}
+
+/* A listener without an address of its own accepts connections to every local address. */
+static bool is_reached_by(const ioa_addr *listener, int port, const ioa_addr *addr) {
+  if (addr_get_port(addr) != port) {
+    return false;
+  }
+  ioa_addr embedded = {0};
+  if (ioa_addr_get_embedded_ipv4(addr, &embedded)) {
+    addr = &embedded;
+  }
+  return addr_any_no_port(listener) ? is_local_address(addr) : addr_eq_no_port(listener, addr);
+}
+
+bool ioa_is_own_service(ioa_engine_handle e, const ioa_addr *addr) {
+  UNUSED_ARG(e);
+
+  ioa_addr prometheus_addr = {0};
+  if (turn_params.prometheus && turn_params.prometheus_address[0]) {
+    make_ioa_addr((const uint8_t *)turn_params.prometheus_address, 0, &prometheus_addr);
+  }
+
+  return (use_cli && is_reached_by(&cli_addr, cli_port, addr)) ||
+         (use_web_admin && is_reached_by(&web_admin_addr, web_admin_port, addr)) ||
+         (turn_params.prometheus && is_reached_by(&prometheus_addr, turn_params.prometheus_port, addr));
 }
 
 static AS_FORM get_form(const char *path) {

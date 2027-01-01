@@ -212,20 +212,39 @@ static void test_own_service_is_a_local_address_with_a_service_port(void) {
   turn_params.prometheus = true;
   turn_params.prometheus_port = 9641;
   TEST_ASSERT_TRUE(is_own_service("127.0.0.1", 9641));
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.2", 9641));
   TEST_ASSERT_FALSE(is_own_service("127.0.0.1", 9642));
   /* A peer elsewhere can use the same port. */
   TEST_ASSERT_FALSE(is_own_service("203.0.113.1", 9641));
   turn_params.prometheus = false;
+}
 
-  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", WEB_ADMIN_DEFAULT_PORT));
+/* Something else can use the same port on the other addresses of the host. */
+static void test_own_service_with_an_address_is_only_there(void) {
+  turn_params.prometheus = true;
+  turn_params.prometheus_port = 9641;
+  STRCPY(turn_params.prometheus_address, "127.0.0.2");
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.2", 9641));
+  TEST_ASSERT_TRUE(is_own_service("::ffff:127.0.0.2", 9641));
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", 9641));
+  turn_params.prometheus_address[0] = 0;
+  turn_params.prometheus = false;
+
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.2", WEB_ADMIN_DEFAULT_PORT));
   use_web_admin = 1;
-  TEST_ASSERT_TRUE(is_own_service("127.0.0.1", WEB_ADMIN_DEFAULT_PORT));
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"127.0.0.2", 0, &web_admin_addr));
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.2", WEB_ADMIN_DEFAULT_PORT));
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", WEB_ADMIN_DEFAULT_PORT));
+  addr_set_any(&web_admin_addr);
   use_web_admin = 0;
 
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.2", CLI_DEFAULT_PORT));
   use_cli = true;
-  TEST_ASSERT_TRUE(is_own_service("127.0.0.1", CLI_DEFAULT_PORT));
-  use_cli = false;
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"127.0.0.2", 0, &cli_addr));
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.2", CLI_DEFAULT_PORT));
   TEST_ASSERT_FALSE(is_own_service("127.0.0.1", CLI_DEFAULT_PORT));
+  addr_set_any(&cli_addr);
+  use_cli = false;
 }
 
 static void test_invalid_ids(void) {
@@ -285,6 +304,7 @@ int main(void) {
   RUN_TEST(test_legacy_mixed_family_peer_range_is_normalized);
   RUN_TEST(test_scope_from_authenticated_account);
   RUN_TEST(test_own_service_is_a_local_address_with_a_service_port);
+  RUN_TEST(test_own_service_with_an_address_is_only_there);
   RUN_TEST(test_invalid_ids);
   RUN_TEST(test_peer_controls_follow_role);
   RUN_TEST(test_origin_post_requires_superuser);
