@@ -1379,6 +1379,26 @@ const char *turn_get_ssl_method(SSL *ssl, const char *mdefault) {
   return ret;
 }
 
+/* When OpenSSL rejects a list, the context silently keeps the ciphers that it had before. */
+bool turn_set_cipher_list(SSL_CTX *ctx, const char *cipher_list) {
+  const bool list_applied = SSL_CTX_set_cipher_list(ctx, cipher_list) == 1;
+  const bool suites_applied = SSL_CTX_set_ciphersuites(ctx, cipher_list) == 1;
+
+  if (list_applied || !suites_applied) {
+    return list_applied;
+  }
+
+  /* SSL_CTX_set_cipher_list() also fails for a valid list of TLS 1.3 suites only, but then no older cipher is left. */
+  const STACK_OF(SSL_CIPHER) *ciphers = SSL_CTX_get_ciphers(ctx);
+  for (int i = 0; i < sk_SSL_CIPHER_num(ciphers); ++i) {
+    /* RFC 8446 Appendix B.4: TLS 1.3 suites are 0x13XX. */
+    if ((SSL_CIPHER_get_id(sk_SSL_CIPHER_value(ciphers, i)) & 0xFF00) != 0x1300) {
+      return false;
+    }
+  }
+  return true;
+}
+
 //////////// EVENT BASE ///////////////
 
 struct event_base *turn_event_base_new(void) {

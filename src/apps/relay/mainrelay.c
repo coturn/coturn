@@ -4503,9 +4503,16 @@ static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *metho
 #endif
   }
 
-  SSL_CTX_set_cipher_list(ctx, turn_params.cipher_list);
+  if (!turn_set_cipher_list(ctx, turn_params.cipher_list)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: %s: OpenSSL cannot apply the --cipher-list value: %s\n", protocol,
+                  turn_params.cipher_list);
+    /* A reload keeps the running context. */
+    if (*out == NULL) {
+      exit(-1);
+    }
+    err = 1;
+  }
   SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
-  SSL_CTX_set_ciphersuites(ctx, turn_params.cipher_list);
 
   if (!SSL_CTX_use_certificate_chain_file(ctx, turn_params.cert_file)) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: no certificate found\n", protocol);

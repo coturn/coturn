@@ -216,6 +216,7 @@ unsigned char *base64_decode(const char *data, size_t input_length, size_t *outp
 ///////////// SSL ////////////////
 
 const char *turn_get_ssl_method(SSL *ssl, const char *mdefault);
+bool turn_set_cipher_list(SSL_CTX *ctx, const char *cipher_list);
 
 ////////////// OAUTH UTILS ////////////////
 

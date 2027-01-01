@@ -137,6 +137,11 @@ cd examples
 ./run_tests_dtls_default.sh     # pins that the DTLS listeners stay down
                                 # unless --dtls is given, that --dtls brings
                                 # them up
+./run_tests_cipher_list.sh      # pins that --cipher-list restricts what is
+                                # negotiated and that turnserver refuses to
+                                # start when OpenSSL rejects the list. Needs
+                                # the openssl command line tool; SKIPs
+                                # otherwise.
 ./run_tests_md5_unavailable.sh  # pins that --use-auth-secret refuses to
                                 # start when the OpenSSL providers cannot
                                 # supply MD5 (base provider only). Needs
@@ -190,6 +195,7 @@ docker run --rm \
        ./run_tests_rfc5780.sh && ./run_tests_stateless_nonce.sh && \
        ./run_tests_ipv6_relay.sh && ./run_tests_dtls_default.sh && \
        ./run_tests_oauth.sh && ./run_tests_md5_unavailable.sh && \
+       ./run_tests_cipher_list.sh && \
        bash ./run_tests_random_unavailable.sh && \
        bash ./run_tests_proc_user.sh'
 ```
