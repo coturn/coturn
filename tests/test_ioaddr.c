@@ -231,6 +231,81 @@ static void test_in_range_native_ipv6_wide_span(void) {
   }
 }
 
+static void test_in_range_zero_bound_stays_in_its_address_family(void) {
+  ioa_addr lo = {0}, hi = {0}, peer = {0};
+  ioa_addr_range range = {0};
+
+  make_addr("::", &lo);
+  make_addr("2001:db8::ffff", &hi);
+  ioa_addr_range_set(&range, &lo, &hi);
+  make_addr("10.1.2.3", &peer);
+  TEST_ASSERT_FALSE(ioa_addr_in_range(&range, &peer));
+  make_addr("2001:db8::1", &peer);
+  TEST_ASSERT_TRUE(ioa_addr_in_range(&range, &peer));
+
+  make_addr("0.0.0.0", &lo);
+  make_addr("255.255.255.255", &hi);
+  ioa_addr_range_set(&range, &lo, &hi);
+  make_addr("2001:db8::1", &peer);
+  TEST_ASSERT_FALSE(ioa_addr_in_range(&range, &peer));
+}
+
+static void test_in_range_ipv4_zero_endpoint_keeps_ipv6_deny_range(void) {
+  ioa_addr lo = {0}, hi = {0}, peer = {0};
+  ioa_addr_range range = {0};
+  const char *open_bounds[] = {"", "0.0.0.0"};
+
+  for (size_t i = 0; i < sizeof(open_bounds) / sizeof(open_bounds[0]); ++i) {
+    make_addr(open_bounds[i], &lo);
+    make_addr("2001:db8::ffff", &hi);
+    ioa_addr_range_set(&range, &lo, &hi);
+    make_addr("2001:db8::1", &peer);
+    TEST_ASSERT_TRUE(ioa_addr_in_range(&range, &peer));
+    make_addr("2001:db9::1", &peer);
+    TEST_ASSERT_FALSE(ioa_addr_in_range(&range, &peer));
+    make_addr("10.1.2.3", &peer);
+    TEST_ASSERT_FALSE(ioa_addr_in_range(&range, &peer));
+
+    make_addr("2001:db8::100", &lo);
+    make_addr(open_bounds[i], &hi);
+    ioa_addr_range_set(&range, &lo, &hi);
+    make_addr("2001:db8::200", &peer);
+    TEST_ASSERT_TRUE(ioa_addr_in_range(&range, &peer));
+    make_addr("2001:db7::1", &peer);
+    TEST_ASSERT_FALSE(ioa_addr_in_range(&range, &peer));
+    make_addr("10.1.2.3", &peer);
+    TEST_ASSERT_FALSE(ioa_addr_in_range(&range, &peer));
+  }
+}
+
+static void test_in_range_unspecified_singleton_matches_every_family(void) {
+  const char *zero[] = {"0.0.0.0", "::"};
+  const char *other[] = {"10.1.2.3", "2001:db8::1"};
+
+  for (size_t i = 0; i < sizeof(zero) / sizeof(zero[0]); ++i) {
+    ioa_addr endpoint = {0}, peer = {0};
+    ioa_addr_range range = {0};
+    make_addr(zero[i], &endpoint);
+    ioa_addr_range_set(&range, &endpoint, &endpoint);
+    TEST_ASSERT_TRUE_MESSAGE(ioa_addr_in_range(&range, &endpoint), zero[i]);
+    for (size_t j = 0; j < sizeof(other) / sizeof(other[0]); ++j) {
+      make_addr(other[j], &peer);
+      TEST_ASSERT_TRUE_MESSAGE(ioa_addr_in_range(&range, &peer), other[j]);
+    }
+  }
+}
+
+static void test_in_range_unset_bounds_still_match_every_family(void) {
+  ioa_addr_range range = {0};
+  ioa_addr peer = {0};
+  ioa_addr_range_set(&range, NULL, NULL);
+
+  make_addr("10.1.2.3", &peer);
+  TEST_ASSERT_TRUE(ioa_addr_in_range(&range, &peer));
+  make_addr("2001:db8::1", &peer);
+  TEST_ASSERT_TRUE(ioa_addr_in_range(&range, &peer));
+}
+
 /* Loopback must be detected through every IPv4-in-IPv6 encoding of 127.x. */
 static void test_is_loopback_all_ipv4_in_ipv6_encodings(void) {
   const char *encodings[] = {
@@ -310,6 +385,10 @@ int main(void) {
   RUN_TEST(test_in_range_native_ipv6_not_matched_by_ipv4_range);
   RUN_TEST(test_in_range_native_ipv6_non_prefix_aligned);
   RUN_TEST(test_in_range_native_ipv6_wide_span);
+  RUN_TEST(test_in_range_zero_bound_stays_in_its_address_family);
+  RUN_TEST(test_in_range_ipv4_zero_endpoint_keeps_ipv6_deny_range);
+  RUN_TEST(test_in_range_unspecified_singleton_matches_every_family);
+  RUN_TEST(test_in_range_unset_bounds_still_match_every_family);
   RUN_TEST(test_is_loopback_all_ipv4_in_ipv6_encodings);
   RUN_TEST(test_is_multicast_and_zero_through_nat64);
   RUN_TEST(test_internal_deny_default_flags_internal_scopes);

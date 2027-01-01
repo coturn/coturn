@@ -104,6 +104,56 @@ static void test_policy_writes_require_superuser(void) {
   TEST_ASSERT_EQUAL_INT(37, realm.options.perf_options.max_bps);
 }
 
+static void test_legacy_mixed_family_peer_range_is_normalized(void) {
+  ip_range_list_t list = {0};
+  const char *range = "10.0.0.0-2001:db8::ffff";
+  TEST_ASSERT_EQUAL_INT(0, add_ip_list_range(range, "alpha", &list));
+  TEST_ASSERT_EQUAL_INT(2, list.ranges_number);
+  for (size_t i = 0; i < list.ranges_number; ++i) {
+    TEST_ASSERT_EQUAL_STRING(range, list.rs[i].str);
+    TEST_ASSERT_EQUAL_STRING("alpha", list.rs[i].realm);
+    TEST_ASSERT_EQUAL_INT(list.rs[i].enc.min.ss.sa_family, list.rs[i].enc.max.ss.sa_family);
+  }
+
+  const char *inside[] = {
+      "10.0.0.0",   "10.1.2.3",       "255.255.255.255", "::", "2001:db8::1", "2001:db8::ffff", "::ffff:10.1.2.3",
+      "::10.1.2.3", "2002:a01:203::", "64:ff9b::a01:203"};
+  const char *outside[] = {"9.255.255.255", "2001:db8::1:0", "2001:db9::1"};
+  for (size_t i = 0; i < sizeof(inside) / sizeof(inside[0]); ++i) {
+    ioa_addr peer = {0};
+    TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)inside[i], 0, &peer));
+    TEST_ASSERT_TRUE_MESSAGE(ioa_addr_in_range(&list.rs[0].enc, &peer) || ioa_addr_in_range(&list.rs[1].enc, &peer),
+                             inside[i]);
+  }
+  for (size_t i = 0; i < sizeof(outside) / sizeof(outside[0]); ++i) {
+    ioa_addr peer = {0};
+    TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)outside[i], 0, &peer));
+    TEST_ASSERT_FALSE_MESSAGE(ioa_addr_in_range(&list.rs[0].enc, &peer) || ioa_addr_in_range(&list.rs[1].enc, &peer),
+                              outside[i]);
+  }
+  free(list.rs);
+  TEST_ASSERT_EQUAL_INT(-1, check_new_ip_list_range(range));
+}
+
+/* A malformed range can not be added, but a stored one can still be deleted. */
+static void test_malformed_peer_ranges_are_not_added(void) {
+  const char *ranges[] = {"10.0.0.0-", "-10.0.0.0", "10.0.0.9-10.0.0.1", "10.0.0.0-2001:db8::1"};
+  char path[128];
+  account.as_realm[0] = 0;
+  for (size_t i = 0; i < sizeof(ranges) / sizeof(ranges[0]); ++i) {
+    writes = 0;
+    snprintf(path, sizeof(path), "/update?aip=%s&aipk=denied&aipr=alpha", ranges[i]);
+    dispatch(path);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, writes, ranges[i]);
+    snprintf(path, sizeof(path), "/update?dip=%s&dipk=denied&dipr=alpha", ranges[i]);
+    dispatch(path);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, writes, ranges[i]);
+  }
+  writes = 0;
+  dispatch("/update?aip=10.0.0.1-10.0.0.9&aipk=denied&aipr=alpha");
+  TEST_ASSERT_EQUAL_INT(1, writes);
+}
+
 static void test_scope_from_authenticated_account(void) {
   dispatch("/ps?realm=beta&cs=000042");
   TEST_ASSERT_EQUAL_UINT64(42, queued);
@@ -204,6 +254,8 @@ int main(void) {
   RUN_TEST(test_log_request_line_neutralizes_control_bytes);
   RUN_TEST(test_account_throttle_survives_source_rotation);
   RUN_TEST(test_policy_writes_require_superuser);
+  RUN_TEST(test_malformed_peer_ranges_are_not_added);
+  RUN_TEST(test_legacy_mixed_family_peer_range_is_normalized);
   RUN_TEST(test_scope_from_authenticated_account);
   RUN_TEST(test_invalid_ids);
   RUN_TEST(test_peer_controls_follow_role);

@@ -635,6 +635,7 @@ static bool uclient_tx_enqueue(evutil_socket_t fd, const void *data, size_t len)
   return true;
 }
 #else  /* !__linux__ */
+static int uclient_tx_flush(void) { return 0; }
 static void uclient_send_batch_begin(void) {}
 static void uclient_send_batch_end(void) {}
 static bool uclient_tx_enqueue(evutil_socket_t fd, const void *data, size_t len) {
@@ -1933,10 +1934,8 @@ static int client_shutdown(app_ur_session *elem) {
 
   elem->ctime = current_time;
 
-#if defined(__linux__)
   /* The final Refresh (lifetime 0) may still be queued in this thread's send batch. */
   uclient_tx_flush();
-#endif
   remove_all_from_ss(elem);
 
   if (clnet_verbose) {
