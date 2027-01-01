@@ -1917,6 +1917,21 @@ static void mobile_abort_transition(turn_turnserver *server, ts_ur_super_session
   orig_ss->mobile_transition_deadline = 0;
 }
 
+static void turn_get_relay_families(allocation *a, int *has_ipv4, int *has_ipv6) {
+  *has_ipv4 = 0;
+  *has_ipv6 = 0;
+  for (int i = 0; i < ALLOC_PROTOCOLS_NUMBER; ++i) {
+    if (a->relay_sessions[i].s && !ioa_socket_tobeclosed(a->relay_sessions[i].s)) {
+      const int family = get_ioa_socket_address_family(a->relay_sessions[i].s);
+      if (AF_INET == family) {
+        *has_ipv4 = 1;
+      } else if (AF_INET6 == family) {
+        *has_ipv6 = 1;
+      }
+    }
+  }
+}
+
 static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss, stun_tid *tid, int *resp_constructed,
                                int *err_code, const uint8_t **reason, uint16_t *unknown_attrs, uint16_t *ua_num,
                                ioa_net_data *in_buffer, ioa_network_buffer_handle nbh, int message_integrity,
@@ -1927,19 +1942,7 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
   int af6c = 0;
   int af4 = 0;
   int af6 = 0;
-  {
-    int i;
-    for (i = 0; i < ALLOC_PROTOCOLS_NUMBER; ++i) {
-      if (a->relay_sessions[i].s && !ioa_socket_tobeclosed(a->relay_sessions[i].s)) {
-        const int family = get_ioa_socket_address_family(a->relay_sessions[i].s);
-        if (AF_INET == family) {
-          af4c = 1;
-        } else if (AF_INET6 == family) {
-          af6c = 1;
-        }
-      }
-    }
-  }
+  turn_get_relay_families(a, &af4c, &af6c);
 
   if (!is_allocation_valid(a) && !(*(server->mobility))) {
 
@@ -2016,16 +2019,18 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
         const int af_req = stun_get_requested_address_family(sar);
         {
           int is_err = 0;
+          /* A resuming session has no relays: the ticket's allocation is checked below. */
+          const bool own_relays = is_allocation_valid(a);
           switch (af_req) {
           case STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV4:
-            if (!af4c) {
+            if (own_relays && !af4c) {
               is_err = 1;
             } else {
               af4 = 1;
             }
             break;
           case STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV6:
-            if (!af6c) {
+            if (own_relays && !af6c) {
               is_err = 1;
             } else {
               af6 = 1;
@@ -2150,14 +2155,26 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
                                                          oauth_remaining_lifetime(ss));
               }
 
-              if (af4c && refresh_relay_connection(server, orig_ss, lifetime, 0, 0, 0, err_code, AF_INET) < 0) {
+              turn_get_relay_families(get_allocation_ss(orig_ss), &af4c, &af6c);
+              const bool family_mismatch = (af4 && !af4c) || (af6 && !af6c);
+              if (!af4 && !af6) {
+                af4 = af4c;
+                af6 = af6c;
+              }
+
+              if (family_mismatch) {
+
+                *err_code = 443;
+                *reason = (const uint8_t *)"Peer Address Family Mismatch (1)";
+
+              } else if (af4 && refresh_relay_connection(server, orig_ss, lifetime, 0, 0, 0, err_code, AF_INET) < 0) {
 
                 if (!(*err_code)) {
                   *err_code = 437;
                   *reason = (const uint8_t *)"Cannot refresh relay connection (internal error)";
                 }
 
-              } else if (af6c && refresh_relay_connection(server, orig_ss, lifetime, 0, 0, 0, err_code, AF_INET6) < 0) {
+              } else if (af6 && refresh_relay_connection(server, orig_ss, lifetime, 0, 0, 0, err_code, AF_INET6) < 0) {
 
                 if (!(*err_code)) {
                   *err_code = 437;

@@ -180,6 +180,11 @@ session maps, so they are validated at this integration level rather than as
 isolated unit tests. The suite is wired into the Linux CI workflows alongside
 the other `run_tests_*` scripts.
 
+`examples/run_tests_mobility_lifetime.sh` runs the server with a short
+`--max-allocate-lifetime` and checks that the `LIFETIME` of the resuming
+`REFRESH` is applied to the original allocation: a non-zero value extends it
+past its previous expiry, and zero deletes it and frees its quota.
+
 An end-to-end assertion of the *make-before-break* property specifically (that
 peer→client data keeps arriving on the old 5-tuple during the transition window)
 would require a custom client that holds both 5-tuples open simultaneously;

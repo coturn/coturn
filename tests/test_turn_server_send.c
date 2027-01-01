@@ -2628,6 +2628,84 @@ static void test_mobility_detach_failure_preserves_original_allocation(void) {
   ur_map_free(&server.sessions_map);
 }
 
+/* Resume ss's allocation from a new client address. Returns the error code. */
+static int resume_by_ticket(const uint8_t *family) {
+  static bool mobility = true;
+  static vint max_lifetime = 3600;
+  server.mobility = &mobility;
+  server.max_allocate_lifetime = &max_lifetime;
+  server.ctime = 1000;
+  server.sessions_map = ur_map_create();
+  server.mobile_connections_map = ur_map_create();
+  ss.id = 42;
+  ss.is_mobile = 1;
+  put_session_into_map(&ss);
+
+  ioa_socket new_path = client_socket_v4;
+  ts_ur_super_session pending = {0};
+  pending.id = 43;
+  pending.server = &server;
+  pending.client_socket = &new_path;
+
+  const uint32_t lifetime = htonl(600);
+  msg_begin(STUN_METHOD_REFRESH, false);
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_MOBILITY_TICKET,
+                                     (const uint8_t *)ss.s_mobile_id, (int)strlen(ss.s_mobile_id)));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_LIFETIME, (const uint8_t *)&lifetime, 4));
+  if (family) {
+    TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY, family, 4));
+  }
+  msg_finish();
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  int constructed = 0, error = 0, no_response = 0;
+  const uint8_t *reason = NULL;
+  uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
+  handle_turn_refresh(&server, &pending, &tid, &constructed, &error, &reason, unknown, &count, &in_buffer,
+                      &response_nbh, 0, &no_response, 0);
+
+  ur_map_free(&server.sessions_map);
+  ur_map_free(&server.mobile_connections_map);
+  return error;
+}
+
+static void test_mobility_resume_refreshes_original_allocation(void) {
+  ioa_socket relay_socket_v6 = {.family = AF_INET6, .st = UDP_SOCKET};
+  relay_endpoint_session *relays = ss.alloc.relay_sessions;
+  relays[ALLOC_IPV6_INDEX].s = &relay_socket_v6;
+  relays[ALLOC_IPV4_INDEX].expiration_time = relays[ALLOC_IPV6_INDEX].expiration_time = 1010;
+
+  TEST_ASSERT_EQUAL_INT(0, resume_by_ticket(NULL));
+  TEST_ASSERT_EQUAL_UINT32(600, reported_lifetime);
+  TEST_ASSERT_EQUAL_UINT32(1600, relays[ALLOC_IPV4_INDEX].expiration_time);
+  TEST_ASSERT_EQUAL_UINT32(1600, relays[ALLOC_IPV6_INDEX].expiration_time);
+  clear_allocation(&ss.alloc, UDP_SOCKET);
+}
+
+static void test_mobility_resume_refreshes_requested_family(void) {
+  const uint8_t ipv6[4] = {STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV6};
+  ioa_socket relay_socket_v6 = {.family = AF_INET6, .st = UDP_SOCKET};
+  relay_endpoint_session *relays = ss.alloc.relay_sessions;
+  relays[ALLOC_IPV6_INDEX].s = &relay_socket_v6;
+  relays[ALLOC_IPV4_INDEX].expiration_time = relays[ALLOC_IPV6_INDEX].expiration_time = 1010;
+
+  TEST_ASSERT_EQUAL_INT(0, resume_by_ticket(ipv6));
+  TEST_ASSERT_EQUAL_UINT32(1010, relays[ALLOC_IPV4_INDEX].expiration_time);
+  TEST_ASSERT_EQUAL_UINT32(1600, relays[ALLOC_IPV6_INDEX].expiration_time);
+  clear_allocation(&ss.alloc, UDP_SOCKET);
+}
+
+static void test_mobility_resume_rejects_family_without_relay(void) {
+  const uint8_t ipv6[4] = {STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV6};
+  relay_endpoint_session *relays = ss.alloc.relay_sessions;
+  relays[ALLOC_IPV4_INDEX].expiration_time = 1010;
+
+  TEST_ASSERT_EQUAL_INT(443, resume_by_ticket(ipv6));
+  TEST_ASSERT_EQUAL_UINT32(1010, relays[ALLOC_IPV4_INDEX].expiration_time);
+  TEST_ASSERT_EQUAL_UINT64(0, ss.mobile_pending_resume);
+}
+
 /* TCP relays are outside the UDP session-map flood this test covers. */
 static void test_noauth_tcp_without_allocation_is_not_reaped(void) {
   prepare_unallocated_udp_session();
@@ -2884,6 +2962,9 @@ int main(void) {
   RUN_TEST(test_mobility_promotion_releases_pending_reservation);
   RUN_TEST(test_mobility_registration_failure_preserves_original_allocation);
   RUN_TEST(test_mobility_detach_failure_preserves_original_allocation);
+  RUN_TEST(test_mobility_resume_refreshes_original_allocation);
+  RUN_TEST(test_mobility_resume_refreshes_requested_family);
+  RUN_TEST(test_mobility_resume_rejects_family_without_relay);
   RUN_TEST(test_noauth_tcp_without_allocation_is_not_reaped);
   RUN_TEST(test_already_marked_session_is_not_reaped_again);
   RUN_TEST(test_socket_already_closing_is_not_reaped_again);

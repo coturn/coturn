@@ -105,6 +105,8 @@ jobs:
 
       # Regression cover for shipped security fixes. These drive raw STUN over
       # python3, so a missing interpreter must not silently skip them here.
+      - run: ./run_tests_mobility_lifetime.sh
+        working-directory: examples/
       - run: ./run_tests_mobility_quota.sh
         working-directory: examples/
       - run: ./run_tests_mobility_resume_flood.sh
