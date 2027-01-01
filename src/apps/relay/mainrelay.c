@@ -4503,16 +4503,22 @@ static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *metho
 #endif
   }
 
-  if (!turn_set_cipher_list(ctx, turn_params.cipher_list)) {
-    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: %s: OpenSSL cannot apply the --cipher-list value: %s\n", protocol,
-                  turn_params.cipher_list);
-    /* A reload keeps the running context. */
-    if (*out == NULL) {
-      exit(-1);
-    }
-    err = 1;
+  /* After a parse error OpenSSL keeps its default ciphers. TLS 1.3 suites alone are enough for TLS, but not for the
+   * DTLS listeners, which complete no handshake above DTLS 1.2. */
+  const bool cipher_list_set = SSL_CTX_set_cipher_list(ctx, turn_params.cipher_list) == 1;
+  if (!cipher_list_set &&
+      (strcmp(protocol, "DTLS") == 0 || ERR_GET_REASON(ERR_peek_last_error()) != SSL_R_NO_CIPHER_MATCH)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: --cipher-list sets no %s 1.2 cipher (%s): %s\n", protocol,
+                  ERR_reason_error_string(ERR_peek_last_error()), turn_params.cipher_list);
+    exit(-1);
   }
   SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
+  /* Without a TLS 1.3 suite in the list, TLS 1.3 uses the library defaults. */
+  if (SSL_CTX_set_ciphersuites(ctx, turn_params.cipher_list) != 1 && !cipher_list_set) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: --cipher-list sets no %s cipher: %s\n", protocol,
+                  turn_params.cipher_list);
+    exit(-1);
+  }
 
   if (!SSL_CTX_use_certificate_chain_file(ctx, turn_params.cert_file)) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: no certificate found\n", protocol);

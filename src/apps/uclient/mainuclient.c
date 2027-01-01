@@ -629,20 +629,24 @@ int main(int argc, char **argv) {
 
     if (use_tcp) {
       root_tls_ctx[root_tls_ctx_num] = SSL_CTX_new(TLS_client_method());
+      if (SSL_CTX_set_cipher_list(root_tls_ctx[root_tls_ctx_num], csuite) != 1) {
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "ERROR: could not set the TLS cipher list: %s\n", csuite);
+        exit(-1);
+      }
+      root_tls_ctx_num++;
     } else {
 #if !DTLS_SUPPORTED
       fprintf(stderr, "ERROR: DTLS is not supported.\n");
       exit(-1);
 #else
       root_tls_ctx[root_tls_ctx_num] = SSL_CTX_new(DTLS_client_method());
+      if (SSL_CTX_set_cipher_list(root_tls_ctx[root_tls_ctx_num], csuite) != 1) {
+        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "ERROR: could not set the DTLS cipher list: %s\n", csuite);
+        exit(-1);
+      }
 #endif
+      root_tls_ctx_num++;
     }
-
-    if (!turn_set_cipher_list(root_tls_ctx[root_tls_ctx_num], csuite)) {
-      fprintf(stderr, "ERROR: OpenSSL cannot apply the cipher list: %s\n", csuite);
-      exit(-1);
-    }
-    root_tls_ctx_num++;
   }
 
   int use_cert = 0;

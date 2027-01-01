@@ -138,8 +138,10 @@ cd examples
                                 # unless --dtls is given, that --dtls brings
                                 # them up
 ./run_tests_cipher_list.sh      # pins that --cipher-list restricts what is
-                                # negotiated and that turnserver refuses to
-                                # start when OpenSSL rejects the list. Needs
+                                # negotiated over TLS and DTLS, and that
+                                # turnserver refuses to start when OpenSSL
+                                # rejects the list or --dtls has no cipher
+                                # left (only TLS 1.3 suites). Needs
                                 # the openssl command line tool; SKIPs
                                 # otherwise.
 ./run_tests_md5_unavailable.sh  # pins that --use-auth-secret refuses to
