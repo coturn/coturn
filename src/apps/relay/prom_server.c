@@ -451,10 +451,12 @@ void start_prometheus_server(void) {
   ioa_addr server_addr;
   addr_set_any(&server_addr);
   if (turn_params.prometheus_address[0]) {
-    if (make_ioa_addr((const uint8_t *)turn_params.prometheus_address, turn_params.prometheus_port, &server_addr) < 0) {
+    if (!turn_params.prometheus_addr.ss.sa_family) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "could not parse prometheus collector's server address\n");
       return;
     }
+    addr_cpy(&server_addr, &turn_params.prometheus_addr);
+    addr_set_port(&server_addr, turn_params.prometheus_port);
 
     if (is_ipv6_enabled() && server_addr.ss.sa_family == AF_INET6) {
       flags |= MHD_USE_IPv6;

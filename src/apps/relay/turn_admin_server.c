@@ -1815,27 +1815,33 @@ static bool is_local_address(const ioa_addr *addr) {
   return is_local;
 }
 
-/* A listener without an address of its own accepts connections to every local address. */
+/* A listener without an address of its own accepts connections to every local address of its family. */
+static bool is_listener_address(const ioa_addr *listener, const ioa_addr *addr) {
+  if (!addr_any_no_port(listener)) {
+    return addr_eq_no_port(listener, addr);
+  }
+  return !(listener->ss.sa_family == AF_INET && addr->ss.sa_family == AF_INET6) && is_local_address(addr);
+}
+
 static bool is_reached_by(const ioa_addr *listener, int port, const ioa_addr *addr) {
   if (addr_get_port(addr) != port) {
     return false;
   }
-  ioa_addr embedded = {0};
-  if (ioa_addr_get_embedded_ipv4(addr, &embedded)) {
-    addr = &embedded;
+  /* A socket bound to ::ffff:a.b.c.d is reached at a.b.c.d. */
+  ioa_addr mapped_listener = {0};
+  if (listener->ss.sa_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&listener->s6.sin6_addr) &&
+      ioa_addr_get_embedded_ipv4(listener, &mapped_listener)) {
+    listener = &mapped_listener;
   }
-  return addr_any_no_port(listener) ? is_local_address(addr) : addr_eq_no_port(listener, addr);
+  ioa_addr embedded = {0};
+  return is_listener_address(listener, addr) ||
+         (ioa_addr_get_embedded_ipv4(addr, &embedded) && is_listener_address(listener, &embedded));
 }
 
 bool ioa_is_own_service(const ioa_addr *addr) {
-  ioa_addr prometheus_addr = {0};
-  if (turn_params.prometheus && turn_params.prometheus_address[0]) {
-    make_ioa_addr((const uint8_t *)turn_params.prometheus_address, 0, &prometheus_addr);
-  }
-
   return (use_cli && is_reached_by(&cli_addr, cli_port, addr)) ||
          (use_web_admin && is_reached_by(&web_admin_addr, web_admin_port, addr)) ||
-         (turn_params.prometheus && is_reached_by(&prometheus_addr, turn_params.prometheus_port, addr));
+         (turn_params.prometheus && is_reached_by(&turn_params.prometheus_addr, turn_params.prometheus_port, addr));
 }
 
 static AS_FORM get_form(const char *path) {
