@@ -1192,6 +1192,7 @@ static char Usage[] =
     "						Warning: If this option is set, then MySQL password must be set in "
     "\"mysql-userdb\" option in encrypted format!\n"
     "						If you want to use cleartext password then do not set this option!\n"
+    "						The server does not start if 16 bytes cannot be read from the file.\n"
     "                        Default: none\n"
 #endif
 #if !defined(TURN_NO_MONGO)
@@ -1694,6 +1695,7 @@ static char AdminUsage[] =
     "	-p, --password			Password\n"
     "	-x, --key-path			Generates a 128 bit key into the given path.\n"
     "	-f, --file-key-path		Contains a 128 bit key in the given path.\n"
+    "					Has to come before -p (with -E) or -v.\n"
     "	-v, --verify			Verify a given base64 encrypted type password.\n"
 #if !defined(TURN_NO_SQLITE) || !defined(TURN_NO_PQ) || !defined(TURN_NO_MYSQL) || !defined(TURN_NO_MONGO) ||          \
     !defined(TURN_NO_HIREDIS)
@@ -2150,6 +2152,8 @@ static void turn_require_random_bytes(void) {
   }
 }
 
+#define TURN_AES_128_KEY_SIZE 16
+
 static void generate_aes_128_key(char *filePath, unsigned char *returnedKey) {
   unsigned char key[16] = {0};
   turn_random_bytes(key, sizeof(key));
@@ -2166,6 +2170,22 @@ static void generate_aes_128_key(char *filePath, unsigned char *returnedKey) {
   // this function is only ever called with returnedKey
   // as fixed size char arrays of size 16.
   fclose(fptr);
+}
+
+static bool turn_load_aes_128_key(const char *path, unsigned char key[TURN_AES_128_KEY_SIZE]) {
+  FILE *f = fopen(path, "rb");
+  if (!f) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open Secret-Key file %s: %s\n", path, strerror(errno));
+    return false;
+  }
+  const size_t size = fread(key, 1, TURN_AES_128_KEY_SIZE, f);
+  fclose(f);
+  if (size != TURN_AES_128_KEY_SIZE) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Secret-Key file %s is too short: read %u of %u bytes\n", path,
+                  (unsigned int)size, (unsigned int)TURN_AES_128_KEY_SIZE);
+    return false;
+  }
+  return true;
 }
 
 unsigned char *base64decode(const void *b64_decode_this, int decode_this_many_bytes) {
@@ -3224,15 +3244,22 @@ static int disconnect_database(void) {
   return 0;
 }
 
+/* Options are handled in the order given, so the key has to come first. */
+static void turn_require_aes_128_key(bool key_loaded) {
+  if (!key_loaded) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "No AES key: set --file-key-path before --password or --verify\n");
+    exit(-1);
+  }
+}
+
 static int adminmain(int argc, char **argv) {
   int c = 0;
-  int rc = 0;
 
   TURNADMIN_COMMAND_TYPE ct = TA_COMMAND_UNKNOWN;
 
   int is_admin = 0;
-  FILE *fptr;
-  unsigned char generated_key[16]; // changed
+  unsigned char generated_key[TURN_AES_128_KEY_SIZE] = {0};
+  bool key_loaded = false;
 
   uint8_t user[STUN_MAX_USERNAME_SIZE + 1] = "\0";
   uint8_t realm[STUN_MAX_REALM_SIZE + 1] = "\0";
@@ -3393,6 +3420,7 @@ static int adminmain(int argc, char **argv) {
         exit(0);
       }
       if (print_enc_aes_password) {
+        turn_require_aes_128_key(key_loaded);
         encrypt_aes_128(pwd, generated_key);
         exit(0);
       }
@@ -3403,23 +3431,13 @@ static int adminmain(int argc, char **argv) {
       exit(0);
       break;
     case 'f':
-      fptr = fopen((char *)optarg, "r");
-      if (fptr == NULL) {
-        printf("No such file like %s\n", (char *)optarg);
-      } else {
-        fseek(fptr, 0, SEEK_SET);
-        rc = fread(generated_key, sizeof(char), 16, fptr);
-        if (rc == 0) {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: Secret-Key file is empty\n", __FUNCTION__);
-        } else {
-          if (rc != 16) {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: Secret-Key length is not enough\n", __FUNCTION__);
-          }
-        }
-        fclose(fptr);
+      if (!turn_load_aes_128_key(optarg, generated_key)) {
+        exit(-1);
       }
+      key_loaded = true;
       break;
     case 'v':
+      turn_require_aes_128_key(key_loaded);
       decrypt_aes_128((char *)optarg, generated_key);
       exit(0);
     case 'h':
@@ -4049,6 +4067,11 @@ int main(int argc, char **argv) {
 
   turn_require_random_bytes();
 
+  if (turn_params.secret_key_file[0] && !turn_load_aes_128_key(turn_params.secret_key_file, turn_params.secret_key)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: --secret-key-file is set, but no key can be read from it\n");
+    exit(-1);
+  }
+
   if (use_web_admin && turn_params.no_tls) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "CONFIG: WARNING: web-admin support not compatible with --no-tls option.\n");
     use_web_admin = 0;
@@ -4489,7 +4512,6 @@ static int ServerALPNCallback(SSL *ssl, const unsigned char **out, unsigned char
 static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *method) {
   SSL_CTX *ctx = SSL_CTX_new(method);
   int err = 0;
-  int rc = 0;
   SSL_CTX_set_alpn_select_cb(ctx, ServerALPNCallback, NULL);
   SSL_CTX_set_default_passwd_cb_userdata(ctx, turn_params.tls_password);
   SSL_CTX_set_default_passwd_cb(ctx, pem_password_func);
@@ -4621,28 +4643,6 @@ static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *metho
         err = 1;
       }
       // No EVP_PKEY_free: SSL_CTX_set0_tmp_dh_pkey always takes ownership
-    }
-  }
-
-  { // secret key
-
-    if (turn_params.secret_key_file[0]) {
-      FILE *f = fopen(turn_params.secret_key_file, "r");
-
-      if (!f) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open Secret-Key file: %s\n", strerror(errno));
-      } else {
-        fseek(f, 0, SEEK_SET);
-        rc = fread(turn_params.secret_key, sizeof(char), 16, f);
-        if (rc == 0) {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: Secret-Key file is empty\n", __FUNCTION__);
-        } else {
-          if (rc != 16) {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: Secret-Key length is not enough\n", __FUNCTION__);
-          }
-        }
-        fclose(f);
-      }
     }
   }
 
