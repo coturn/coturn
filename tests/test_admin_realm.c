@@ -204,7 +204,7 @@ static void test_origin_post_requires_superuser(void) {
 static bool is_own_service(const char *ip, uint16_t port) {
   ioa_addr addr = {0};
   TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)ip, port, &addr));
-  return ioa_is_own_service(NULL, &addr);
+  return ioa_is_own_service(&addr);
 }
 
 static void test_own_service_is_a_local_address_with_a_service_port(void) {

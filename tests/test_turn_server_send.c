@@ -322,8 +322,7 @@ void ioa_unlock_blacklist(ioa_engine_handle e) {
 
 static bool peer_is_own_service;
 
-bool ioa_is_own_service(ioa_engine_handle e, const ioa_addr *addr) {
-  UNUSED_ARG(e);
+bool ioa_is_own_service(const ioa_addr *addr) {
   UNUSED_ARG(addr);
   return peer_is_own_service;
 }

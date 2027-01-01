@@ -1827,9 +1827,7 @@ static bool is_reached_by(const ioa_addr *listener, int port, const ioa_addr *ad
   return addr_any_no_port(listener) ? is_local_address(addr) : addr_eq_no_port(listener, addr);
 }
 
-bool ioa_is_own_service(ioa_engine_handle e, const ioa_addr *addr) {
-  UNUSED_ARG(e);
-
+bool ioa_is_own_service(const ioa_addr *addr) {
   ioa_addr prometheus_addr = {0};
   if (turn_params.prometheus && turn_params.prometheus_address[0]) {
     make_ioa_addr((const uint8_t *)turn_params.prometheus_address, 0, &prometheus_addr);

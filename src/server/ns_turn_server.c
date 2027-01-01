@@ -2764,7 +2764,7 @@ static int handle_turn_connect(turn_turnserver *server, ts_ur_super_session *ss,
       if (!good_peer_addr(server, ss->realm_options.name, &peer_addr, ss->id)) {
         *err_code = 403;
         *reason = (const uint8_t *)"Forbidden IP";
-      } else if (ioa_is_own_service(server->e, &peer_addr)) {
+      } else if (ioa_is_own_service(&peer_addr)) {
         *err_code = 403;
         *reason = (const uint8_t *)"Forbidden port";
       } else {
