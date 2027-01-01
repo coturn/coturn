@@ -1598,6 +1598,26 @@ static void test_refresh_uses_first_lifetime(void) {
   TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
 }
 
+static void test_refresh_without_lifetime_honors_a_maximum_below_the_default(void) {
+  static bool mobility = false;
+  static vint max_lifetime = 30;
+  server.mobility = &mobility;
+  server.max_allocate_lifetime = &max_lifetime;
+  msg_begin(STUN_METHOD_REFRESH, false);
+  msg_finish();
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  int constructed = 0, error = 0, no_response = 0;
+  const uint8_t *reason = NULL;
+  uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
+  handle_turn_refresh(&server, &ss, &tid, &constructed, &error, &reason, unknown, &count, &in_buffer, &response_nbh, 0,
+                      &no_response, 0);
+  TEST_ASSERT_EQUAL_INT(0, error);
+  TEST_ASSERT_EQUAL_UINT32(30, reported_lifetime);
+  TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
+}
+
 static int capture_mobility_route(turnserver_id id, uint64_t cid, stun_tid *tid, ioa_socket_handle socket,
                                   int integrity, MESSAGE_TO_RELAY_TYPE type, ioa_net_data *data, int resume) {
   UNUSED_ARG(id);
@@ -2821,6 +2841,7 @@ int main(void) {
   RUN_TEST(test_connect_checks_first_peer_when_duplicate_is_allowed);
   RUN_TEST(test_connection_bind_routes_first_connection_id);
   RUN_TEST(test_refresh_uses_first_lifetime);
+  RUN_TEST(test_refresh_without_lifetime_honors_a_maximum_below_the_default);
   RUN_TEST(test_refresh_routes_first_mobility_ticket);
   RUN_TEST(test_allocate_changed_origin_reloads_credentials_in_selected_realm);
   RUN_TEST(test_allocate_replay_uses_validated_oauth_realm_for_quota);
