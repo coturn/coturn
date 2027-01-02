@@ -94,8 +94,6 @@ SHATYPE shatype = SHATYPE_DEFAULT;
 
 bool mobility = false;
 
-bool no_permissions = false;
-
 bool extra_requests = false;
 
 char origin[STUN_MAX_ORIGIN_SIZE + 1] = "\0";
@@ -340,9 +338,6 @@ int main(int argc, char **argv) {
       break;
     case 'F':
       STRCPY(cipher_suite, optarg);
-      break;
-    case 'I':
-      no_permissions = true;
       break;
     case 'M':
       mobility = true;
