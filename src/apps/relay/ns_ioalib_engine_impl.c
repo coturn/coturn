@@ -1732,6 +1732,28 @@ int create_relay_ioa_sockets(ioa_engine_handle e, ioa_socket_handle client_s, in
   return 0;
 }
 
+static void resume_listener_cb(evutil_socket_t fd, short what, void *arg) {
+  UNUSED_ARG(fd);
+  UNUSED_ARG(what);
+
+  evconnlistener_enable((struct evconnlistener *)arg);
+}
+
+/* Without the pause, the pending connection triggers the listener again at once, and accept() fails again. */
+void pause_listener(struct evconnlistener *l, struct event **resume_ev) {
+  const struct timeval delay = {1, 0};
+
+  TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot accept connections: %s\n",
+                evutil_socket_error_to_string(EVUTIL_SOCKET_ERROR()));
+
+  if (!*resume_ev) {
+    *resume_ev = evtimer_new(evconnlistener_get_base(l), resume_listener_cb, l);
+  }
+  if (*resume_ev && evtimer_add(*resume_ev, &delay) == 0) {
+    evconnlistener_disable(l);
+  }
+}
+
 /* RFC 6062 ==>> */
 
 static void tcp_listener_input_handler(struct evconnlistener *l, evutil_socket_t fd, struct sockaddr *sa, int socklen,
@@ -1761,6 +1783,10 @@ static void tcp_listener_input_handler(struct evconnlistener *l, evutil_socket_t
   }
 }
 
+static void tcp_listener_error_handler(struct evconnlistener *l, void *arg) {
+  pause_listener(l, &((ioa_socket_handle)arg)->list_resume_ev);
+}
+
 static int set_accept_cb(ioa_socket_handle s, accept_cb acb, void *arg) {
   if (!s || s->parent_s) {
     return -1;
@@ -1772,6 +1798,7 @@ static int set_accept_cb(ioa_socket_handle s, accept_cb acb, void *arg) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: cannot start TCP listener\n", __FUNCTION__);
       return -1;
     }
+    evconnlistener_set_error_cb(s->list_ev, tcp_listener_error_handler);
     s->acb = acb;
     s->acbarg = arg;
   }
@@ -2028,6 +2055,7 @@ ioa_socket_handle create_ioa_socket_from_ssl(ioa_engine_handle e, ioa_socket_han
 static void close_socket_net_data(ioa_socket_handle s) {
   if (s) {
     EVENT_DEL(s->read_event);
+    EVENT_DEL(s->list_resume_ev);
     if (s->list_ev) {
       evconnlistener_free(s->list_ev);
       s->list_ev = NULL;
@@ -2069,6 +2097,7 @@ void detach_socket_net_data(ioa_socket_handle s) {
     EVENT_DEL(s->read_event);
     s->read_cb = NULL;
     s->read_ctx = NULL;
+    EVENT_DEL(s->list_resume_ev);
     if (s->list_ev) {
       evconnlistener_free(s->list_ev);
       s->list_ev = NULL;

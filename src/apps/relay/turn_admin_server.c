@@ -1254,6 +1254,12 @@ static void cliserver_input_handler(struct evconnlistener *l, evutil_socket_t fd
   }
 }
 
+static void cliserver_error_handler(struct evconnlistener *l, void *arg) {
+  UNUSED_ARG(arg);
+
+  pause_listener(l, &adminserver.resume_ev);
+}
+
 /* Log the request line only: the headers and the POST body carry admin credentials
  * (the logon "pwd" field, "add_secret", "oauth_ikm"). */
 static const char *turn_http_request_line(const char *request, char *buf, size_t buf_size) {
@@ -1498,6 +1504,7 @@ void setup_admin_thread(void) {
       socket_closesocket(adminserver.listen_fd);
       return;
     }
+    evconnlistener_set_error_cb(adminserver.l, cliserver_error_handler);
 
     addr_debug_print(adminserver.verbose, &cli_addr, "CLI listener opened on ");
   }

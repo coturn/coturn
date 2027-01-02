@@ -286,6 +286,7 @@ struct _ioa_socket {
   void *conn_arg;
   // Accept:
   struct evconnlistener *list_ev;
+  struct event *list_resume_ev;
   accept_cb acb;
   void *acbarg;
   /* <<== RFC 6062 */
@@ -382,6 +383,9 @@ void ioa_engine_record_udp_sendmmsg_flush(ioa_engine_handle e, unsigned int coun
 
 int set_raw_socket_ttl_options(evutil_socket_t fd, int family);
 int set_raw_socket_tos_options(evutil_socket_t fd, int family);
+
+/* To be called if accept() failed. The timer in resume_ev must be freed before the listener. */
+void pause_listener(struct evconnlistener *l, struct event **resume_ev);
 
 int set_socket_options_fd(evutil_socket_t fd, SOCKET_TYPE st, int family);
 int set_socket_options(ioa_socket_handle s);

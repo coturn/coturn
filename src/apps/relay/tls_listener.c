@@ -59,6 +59,7 @@ struct tls_listener_relay_server_info {
   ioa_engine_handle e;
   int verbose;
   struct evconnlistener *l;
+  struct event *resume_ev;
   struct message_to_relay sm;
   ioa_engine_new_connection_event_handler connect_cb;
   struct relay_server *relay_server;
@@ -123,6 +124,10 @@ static void server_input_handler(struct evconnlistener *l, evutil_socket_t fd, s
   FUNCEND;
 }
 
+static void server_error_handler(struct evconnlistener *l, void *arg) {
+  pause_listener(l, &((tls_listener_relay_server_type *)arg)->resume_ev);
+}
+
 ///////////////////// operations //////////////////////////
 
 static int create_server_listener(tls_listener_relay_server_type *server) {
@@ -180,6 +185,7 @@ static int create_server_listener(tls_listener_relay_server_type *server) {
     socket_closesocket(tls_listen_fd);
     return -1;
   }
+  evconnlistener_set_error_cb(server->l, server_error_handler);
 
   if (!turn_params.no_tcp && !turn_params.no_tls) {
     addr_debug_print(server->verbose, &server->addr, "TLS/TCP listener opened on ");

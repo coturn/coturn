@@ -71,6 +71,7 @@ struct admin_server {
   ioa_engine_handle e;
   int verbose;
   struct evconnlistener *l;
+  struct event *resume_ev;
   struct bufferevent *in_buf;
   struct bufferevent *out_buf;
   struct bufferevent *https_in_buf;
