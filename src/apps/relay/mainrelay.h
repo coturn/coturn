@@ -331,6 +331,7 @@ typedef struct _turn_params_ {
   bool prometheus;
   uint16_t prometheus_port;
   char prometheus_address[INET6_ADDRSTRLEN];
+  ioa_addr prometheus_addr; /* prometheus_address, resolved once */
   char prometheus_path[1025];
   bool prometheus_username_labels;
   bool prometheus_tls; /* serve the metrics endpoint over HTTPS */
