@@ -5222,20 +5222,8 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
   const SOCKET_APP_TYPE sat = get_ioa_socket_app_type(ss->client_socket);
   const int is_padding_mandatory = is_stream_socket(st);
 
-  if (sat == HTTP_CLIENT_SOCKET) {
-
-    if (server->verbose) {
-      ((char *)ioa_network_buffer_data(in_buffer->nbh))[ioa_network_buffer_get_size(in_buffer->nbh)] = 0;
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: HTTP connection input: %s\n", __FUNCTION__,
-                    (char *)ioa_network_buffer_data(in_buffer->nbh));
-    }
-
-    handle_http_echo(ss->client_socket);
-
-  } else if (sat == HTTPS_CLIENT_SOCKET) {
-
-    //???
-
+  if (sat == HTTPS_CLIENT_SOCKET) {
+    /* Let the pending HTTP error response flush before closing. */
   } else if (stun_is_channel_message_str(ioa_network_buffer_data(in_buffer->nbh), &blen, &chnum,
                                          is_padding_mandatory)) {
 
@@ -5320,33 +5308,6 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
                                                      ioa_network_buffer_get_size(in_buffer->nbh), server->acme_redirect,
                                                      ss->client_socket) == 0)) {
           ss->to_be_closed = true;
-          return 0;
-        } else if (*server->web_admin_listen_on_workers) {
-          if (st == TLS_SOCKET) {
-            set_ioa_socket_app_type(ss->client_socket, HTTPS_CLIENT_SOCKET);
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: %s (%s %s) request: %zu\n", __FUNCTION__, proto,
-                          get_ioa_socket_cipher(ss->client_socket), get_ioa_socket_ssl_method(ss->client_socket),
-                          ioa_network_buffer_get_size(in_buffer->nbh));
-            if (server->send_https_socket) {
-              TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s socket to be detached: %p, st=%d, sat=%d\n", __FUNCTION__,
-                            ss->client_socket, get_ioa_socket_type(ss->client_socket),
-                            get_ioa_socket_app_type(ss->client_socket));
-              ioa_socket_handle new_s = detach_ioa_socket(ss->client_socket);
-              if (new_s) {
-                TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s new detached socket: %p, st=%d, sat=%d\n", __FUNCTION__, new_s,
-                              get_ioa_socket_type(new_s), get_ioa_socket_app_type(new_s));
-                server->send_https_socket(new_s);
-              }
-              ss->to_be_closed = true;
-            }
-          } else {
-            set_ioa_socket_app_type(ss->client_socket, HTTP_CLIENT_SOCKET);
-            if (server->verbose) {
-              TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: %s request: %zu\n", __FUNCTION__, proto,
-                            ioa_network_buffer_get_size(in_buffer->nbh));
-            }
-            handle_http_echo(ss->client_socket);
-          }
           return 0;
         } else if (*server->respond_http_unsupported) {
           /* Our incoming connection is HTTP, but we are not serving the
@@ -5676,15 +5637,15 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
                       release_allocation_quota_cb raqcb, ioa_addr *external_ip, bool *check_origin, bool *no_tcp_relay,
                       bool *no_udp_relay, vintp stale_nonce, vintp max_allocate_lifetime, vintp channel_lifetime,
                       vintp permission_lifetime, bool *stun_only, bool *no_stun, bool software_attribute,
-                      bool *web_admin_listen_on_workers, turn_server_addrs_list_t *alternate_servers_list,
+                      turn_server_addrs_list_t *alternate_servers_list,
                       turn_server_addrs_list_t *tls_alternate_servers_list,
                       turn_server_addrs_list_t *tcp_alternate_servers_list,
                       turn_server_addrs_list_t *udp_alternate_servers_list, turn_server_addrs_list_t *aux_servers_list,
                       int self_udp_balance, bool *no_multicast_peers, bool *allow_loopback_peers,
                       ip_range_list_t *ip_whitelist, ip_range_list_t *ip_blacklist,
                       send_socket_to_relay_cb send_socket_to_relay, bool *secure_stun, bool *mobility, int server_relay,
-                      send_turn_session_info_cb send_turn_session_info, send_https_socket_cb send_https_socket,
-                      int sock_buf_size, allocate_bps_cb allocate_bps_func, int oauth, const char *oauth_server_name,
+                      send_turn_session_info_cb send_turn_session_info, int sock_buf_size,
+                      allocate_bps_cb allocate_bps_func, int oauth, const char *oauth_server_name,
                       const char *acme_redirect, ALLOCATION_DEFAULT_ADDRESS_FAMILY allocation_default_address_family,
                       bool *log_binding, bool *stun_backward_compatibility, bool *rfc5766_channel_numbers,
                       bool *respond_http_unsupported, bool include_reason_string,
@@ -5712,7 +5673,6 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
   server->mobility = mobility;
   server->server_relay = server_relay;
   server->send_turn_session_info = send_turn_session_info;
-  server->send_https_socket = send_https_socket;
   server->sock_buf_size = sock_buf_size;
   server->oauth = oauth;
   if (oauth) {
@@ -5741,7 +5701,6 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
   server->stun_only = stun_only;
   server->no_stun = no_stun;
   server->software_attribute = software_attribute;
-  server->web_admin_listen_on_workers = web_admin_listen_on_workers;
 
   server->dont_fragment = dont_fragment;
   server->fingerprint = fingerprint;
