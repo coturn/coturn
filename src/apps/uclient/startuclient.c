@@ -1168,7 +1168,8 @@ int start_connection(uint16_t clnet_remote_port0, const char *remote_address0, c
       if (rare_event()) {
         return 0;
       }
-      *chn = 0;
+      /* The server refuses a channel number that is bound to another peer. */
+      *chn = *chn < 0x4FFF ? *chn + 1 : 0x4000;
       if (turn_channel_bind(verbose, chn, clnet_info, &peer_addr) < 0) {
         exit(-1);
       }
