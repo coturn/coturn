@@ -66,10 +66,10 @@ LINK_STUB(setup_admin_thread)
 LINK_STUB(start_user_check)
 LINK_STUB(turn_cancel_session)
 LINK_STUB(turn_server_set_oauth_legacy_mac_key)
+LINK_STUB(turn_udp_send_message_from)
 LINK_STUB(turnipports_add_ip)
 LINK_STUB(turnipports_create)
 LINK_STUB(turnserver_accept_tcp_client_data_connection)
-LINK_STUB(udp_send_message)
 LINK_STUB(update_white_and_black_lists)
 
 /* Data symbols netengine.c references (mainrelay.c / turn_admin_server.c

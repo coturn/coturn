@@ -66,6 +66,8 @@ dtls_listener_relay_server_type *create_dtls_listener_server(const char *ifname,
                                                              ioa_engine_new_connection_event_handler send_socket);
 
 void udp_send_message(dtls_listener_relay_server_type *server, ioa_network_buffer_handle nbh, ioa_addr *dest);
+void turn_udp_send_message_from(dtls_listener_relay_server_type *server, ioa_network_buffer_handle nbh,
+                                const ioa_addr *dest, const ioa_addr *src);
 
 ioa_engine_handle get_engine(dtls_listener_relay_server_type *server);
 
