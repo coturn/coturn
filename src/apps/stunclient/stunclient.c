@@ -70,15 +70,9 @@ static void stop_continuous_handler(int signo) {
 }
 
 static double monotonic_time_ms(void) {
-#if defined(_MSC_VER)
-  struct timeval tv = {0, 0};
-  clock_gettime(CLOCK_REALTIME, &tv);
-  return ((double)tv.tv_sec * 1000.0) + ((double)tv.tv_usec / 1000.0);
-#else
   struct timespec ts = {0, 0};
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return ((double)ts.tv_sec * 1000.0) + ((double)ts.tv_nsec / 1000000.0);
-#endif
 }
 
 static void sleep_ms(unsigned int milliseconds) {
