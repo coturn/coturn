@@ -36,8 +36,6 @@ LINK_STUB(get_ioa_socket_cipher)
 LINK_STUB(get_ioa_socket_session)
 LINK_STUB(get_ioa_socket_ssl_method)
 LINK_STUB(get_local_mtu_ioa_socket)
-LINK_STUB(set_ioa_socket_app_type)
-LINK_STUB(set_ioa_socket_sub_session)
 
 /* Relay allocation and RFC 6062 TCP relays. */
 LINK_STUB(ioa_create_connecting_tcp_relay_socket)

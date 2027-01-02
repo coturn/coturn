@@ -2946,6 +2946,8 @@ int turnserver_accept_tcp_client_data_connection(turn_turnserver *server, tcp_co
             return 0;
 
           } else if (!err_code) {
+            /* Only a successful request uses up the id: after an error the client can try again. */
+            get_and_clean_tcp_connection_by_id(server->tcp_relay_connections, tcid);
             tc->state = TC_STATE_READY;
             tc->client_s = s;
             s_to_delete = NULL;
@@ -2962,10 +2964,6 @@ int turnserver_accept_tcp_client_data_connection(turn_turnserver *server, tcp_co
           }
         }
       }
-    }
-
-    if (tc) {
-      get_and_clean_tcp_connection_by_id(server->tcp_relay_connections, tcid);
     }
 
     if (!resp_constructed) {
