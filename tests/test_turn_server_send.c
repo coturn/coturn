@@ -126,7 +126,9 @@ SOCKET_TYPE get_ioa_socket_type(const ioa_socket_handle s) { return s->st; }
 int ioa_socket_tobeclosed(const ioa_socket_handle s) { return s->tobeclosed; }
 
 void set_ioa_socket_tobeclosed(ioa_socket_handle s) { s->tobeclosed = 1; }
-void turn_close_ioa_socket_after_flush(ioa_socket_handle s) { UNUSED_ARG(s); }
+
+static ioa_socket_handle closed_after_flush;
+void turn_close_ioa_socket_after_flush(ioa_socket_handle s) { closed_after_flush = s; }
 
 ioa_socket_handle detach_ioa_socket(ioa_socket_handle s) {
   UNUSED_ARG(s);
@@ -152,6 +154,10 @@ void set_ioa_socket_session(ioa_socket_handle s, ts_ur_super_session *session) {
     mobility_attached = session;
   }
 }
+
+void set_ioa_socket_sub_session(ioa_socket_handle s, tcp_connection *tc) { s->sub_session = tc; }
+
+void set_ioa_socket_app_type(ioa_socket_handle s, SOCKET_APP_TYPE sat) { s->sat = sat; }
 
 SOCKET_APP_TYPE get_ioa_socket_app_type(ioa_socket_handle s) {
   UNUSED_ARG(s);
@@ -292,9 +298,8 @@ ioa_socket_handle mp_get_socket(ioa_engine_handle e, int family) {
 }
 
 /* Engine-wide peer access lists, consulted by good_peer_addr() on the
- * CreatePermission and ChannelBind paths. Empty unless a test publishes a
- * denied list: the per-server lists in turn_turnserver are what the other
- * tests configure. */
+ * CreatePermission and ChannelBind paths. Empty unless a test publishes one. */
+static const ip_range_list_t *engine_whitelist;
 static const ip_range_list_t *engine_blacklist;
 
 /* Runs as the denied-list lock is released. A test uses it to stand in for the
@@ -303,7 +308,7 @@ static void (*on_blacklist_unlock)(void);
 
 const ip_range_list_t *ioa_get_whitelist(ioa_engine_handle e) {
   UNUSED_ARG(e);
-  return NULL;
+  return engine_whitelist;
 }
 
 const ip_range_list_t *ioa_get_blacklist(ioa_engine_handle e) {
@@ -319,6 +324,13 @@ void ioa_unlock_blacklist(ioa_engine_handle e) {
   if (on_blacklist_unlock) {
     on_blacklist_unlock();
   }
+}
+
+static bool peer_is_own_service;
+
+bool ioa_is_own_service(const ioa_addr *addr) {
+  UNUSED_ARG(addr);
+  return peer_is_own_service;
 }
 
 /* ---------------------------------------------------------------- *
@@ -395,6 +407,7 @@ void setUp(void) {
   mobility_register_fails = false;
   mobility_detached_closes = 0;
   mobility_attached = NULL;
+  engine_whitelist = NULL;
   engine_blacklist = NULL;
   on_blacklist_unlock = NULL;
   memset(last_realm_lookup, 0, sizeof(last_realm_lookup));
@@ -916,6 +929,88 @@ static void test_create_permission_reads_the_denied_range_under_the_lock(void) {
 
   TEST_ASSERT_EQUAL_INT(403, run_create_permission(NULL));
   TEST_ASSERT_NOT_NULL(strstr(last_log, DENIED_RANGE));
+}
+
+static void test_create_permission_ipv6_allow_does_not_override_ipv4_deny(void) {
+  ioa_addr min = {0}, max = {0}, peer = {0};
+  ip_range_t allowed_range = {0};
+  ip_range_t blocked_range = {0};
+  ip_range_list_t allowed_list = {&allowed_range, 1};
+  ip_range_list_t blocked_list = {&blocked_range, 1};
+
+  make_addr(&min, "10.0.0.0", 0);
+  make_addr(&max, "10.255.255.255", 0);
+  ioa_addr_range_set(&blocked_range.enc, &min, &max);
+  server.ip_whitelist = &allowed_list;
+  server.ip_blacklist = &blocked_list;
+
+  make_addr(&peer, "10.1.2.3", PEER_PORT_A);
+  const char *ipv6_max[] = {"::ffff", "2001:db8::ffff", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "::"};
+  for (size_t i = 0; i < sizeof(ipv6_max) / sizeof(ipv6_max[0]); ++i) {
+    make_addr(&min, "::", 0);
+    make_addr(&max, ipv6_max[i], 0);
+    ioa_addr_range_set(&allowed_range.enc, &min, &max);
+    msg_begin(STUN_METHOD_CREATE_PERMISSION, false);
+    msg_add_peer(&peer);
+    msg_finish();
+    TEST_ASSERT_EQUAL_INT_MESSAGE(403, run_create_permission(NULL), ipv6_max[i]);
+  }
+
+  make_addr(&min, "0.0.0.0", 0);
+  ioa_addr_range_set(&allowed_range.enc, &min, &min);
+  msg_begin(STUN_METHOD_CREATE_PERMISSION, false);
+  msg_add_peer(&peer);
+  msg_finish();
+  TEST_ASSERT_EQUAL_INT(403, run_create_permission(NULL));
+}
+
+static void test_create_permission_ipv6_deny_does_not_block_ipv4(void) {
+  ioa_addr min = {0}, max = {0}, peer = {0};
+  ip_range_t blocked_range = {0};
+  ip_range_list_t blocked_list = {&blocked_range, 1};
+  make_addr(&min, "::", 0);
+  make_addr(&max, "::ffff", 0);
+  ioa_addr_range_set(&blocked_range.enc, &min, &max);
+  server.ip_blacklist = &blocked_list;
+
+  make_addr(&peer, "10.1.2.3", PEER_PORT_A);
+  msg_begin(STUN_METHOD_CREATE_PERMISSION, false);
+  msg_add_peer(&peer);
+  msg_finish();
+  TEST_ASSERT_EQUAL_INT(0, run_create_permission(NULL));
+}
+
+static void test_embedded_ipv4_peer_does_not_use_ipv6_allow_to_bypass_ipv4_deny(void) {
+  ioa_addr min = {0}, max = {0}, peer = {0};
+  ip_range_t allowed_range = {0}, blocked_range = {0};
+  ip_range_list_t allowed_list = {&allowed_range, 1}, blocked_list = {&blocked_range, 1};
+  const char *encodings[] = {"::ffff:10.1.2.3", "::10.1.2.3", "2002:a01:203::", "64:ff9b::a01:203"};
+
+  make_addr(&min, "::", 0);
+  make_addr(&max, "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 0);
+  ioa_addr_range_set(&allowed_range.enc, &min, &max);
+  make_addr(&min, "10.0.0.0", 0);
+  make_addr(&max, "10.255.255.255", 0);
+  ioa_addr_range_set(&blocked_range.enc, &min, &max);
+  server.ip_whitelist = &allowed_list;
+  server.ip_blacklist = &blocked_list;
+
+  for (size_t i = 0; i < sizeof(encodings) / sizeof(encodings[0]); ++i) {
+    make_addr(&peer, encodings[i], PEER_PORT_A);
+    TEST_ASSERT_FALSE_MESSAGE(good_peer_addr(&server, NULL, &peer, ss.id), encodings[i]);
+  }
+
+  server.ip_whitelist = NULL;
+  engine_whitelist = &allowed_list;
+  for (size_t i = 0; i < sizeof(encodings) / sizeof(encodings[0]); ++i) {
+    make_addr(&peer, encodings[i], PEER_PORT_A);
+    TEST_ASSERT_FALSE_MESSAGE(good_peer_addr(&server, NULL, &peer, ss.id), encodings[i]);
+  }
+
+  make_addr(&min, "10.1.2.3", 0);
+  ioa_addr_range_set(&allowed_range.enc, &min, &min);
+  make_addr(&peer, "::ffff:10.1.2.3", PEER_PORT_A);
+  TEST_ASSERT_TRUE(good_peer_addr(&server, NULL, &peer, ss.id));
 }
 
 /* A channel number in the strict RFC 8656 Section 12 range. */
@@ -1453,6 +1548,150 @@ static void test_connect_checks_first_peer_when_duplicate_is_allowed(void) {
   TEST_ASSERT_EQUAL_INT(403, error);
 }
 
+static void test_connect_to_own_service_is_forbidden(void) {
+  ioa_addr peer;
+  make_addr(&peer, PEER_A, PEER_PORT_A);
+  peer_is_own_service = true;
+  ss.is_tcp_relay = true;
+  msg_begin(STUN_METHOD_CONNECT, false);
+  msg_add_peer(&peer);
+  msg_finish();
+
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  int error = 0;
+  const uint8_t *reason = NULL;
+  uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
+  handle_turn_connect(&server, &ss, &tid, &error, &reason, unknown, &count, &in_buffer);
+  peer_is_own_service = false;
+  TEST_ASSERT_EQUAL_INT(403, error);
+}
+
+/* Returns the error code of the answer, or 0 if the connection is bound to `data_socket`. */
+static int bind_connection(tcp_connection_id id, ioa_socket_handle data_socket) {
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  data_socket->family = AF_INET;
+  data_socket->st = TCP_SOCKET;
+  mobility_detached = data_socket; /* the only other socket that takes a callback here */
+  mobility_detached_closes = 0;
+  closed_after_flush = NULL;
+
+  const int ret = turnserver_accept_tcp_client_data_connection(&server, id, &tid, data_socket, 0, &in_buffer, 0);
+  TEST_ASSERT_EQUAL_PTR(data_socket, sent_capture.s);
+  int err_code = 0;
+  uint8_t err_msg[1025];
+  if (stun_is_error_response_str(sent_capture.payload, sent_capture.len, &err_code, err_msg, sizeof(err_msg))) {
+    TEST_ASSERT_EQUAL_INT(-1, ret);
+    /* The answer is still in the output queue. */
+    TEST_ASSERT_EQUAL_PTR(data_socket, closed_after_flush);
+    TEST_ASSERT_EQUAL_UINT(0, mobility_detached_closes);
+    return err_code;
+  }
+  TEST_ASSERT_TRUE(stun_is_success_response_str(sent_capture.payload, sent_capture.len));
+  TEST_ASSERT_EQUAL_INT(0, ret);
+  return 0;
+}
+
+/* Anyone can send a ConnectionBind, so an error must leave the connection to its owner, who can
+ * then still bind it and relay data. The request to be refused is in the fixture buffer. */
+static void check_owner_can_bind_after(int expected_error) {
+  const uint8_t wire_id[4] = {0x01, 0x02, 0x03, 0x04};
+  tcp_connection_id id;
+  memcpy(&id, wire_id, sizeof(id));
+
+  ioa_socket peer_socket = {.family = AF_INET, .st = TCP_SOCKET};
+  tcp_connection connection = {.id = id, .state = TC_STATE_PEER_CONNECTED, .peer_s = &peer_socket, .owner = &ss.alloc};
+  ur_map *connections = ur_map_create();
+  ur_map_put(connections, (ur_map_key_type)id, (ur_map_value_type)&connection);
+  server.tcp_relay_connections = connections;
+
+  ioa_socket refused_socket = {0};
+  TEST_ASSERT_EQUAL_INT(expected_error, bind_connection(id, &refused_socket));
+  TEST_ASSERT_EQUAL_PTR(&connection, get_tcp_connection_by_id(connections, id));
+  TEST_ASSERT_NULL(connection.client_s);
+
+  ioa_socket data_socket = {0};
+  make_connection_bind(SESSION_REALM);
+  TEST_ASSERT_EQUAL_INT(0, bind_connection(id, &data_socket));
+  TEST_ASSERT_EQUAL_PTR(&data_socket, connection.client_s);
+  TEST_ASSERT_NULL(get_tcp_connection_by_id(connections, id));
+
+  test_nbh.offset = 0;
+  test_nbh.coffset = 0;
+  memcpy(test_nbh.buf, "ping", 4);
+  test_nbh.len = 4;
+  ioa_net_data data = {.nbh = &test_nbh};
+  tcp_client_input_handler_rfc6062data(&data_socket, IOA_EV_READ, &data, &connection, 0);
+  TEST_ASSERT_EQUAL_PTR(&peer_socket, sent_capture.s);
+  TEST_ASSERT_EQUAL_size_t(4, sent_capture.len);
+  TEST_ASSERT_EQUAL_MEMORY("ping", sent_capture.payload, 4);
+
+  /* The id is used up now. */
+  ioa_socket late_socket = {0};
+  make_connection_bind(SESSION_REALM);
+  TEST_ASSERT_EQUAL_INT(400, bind_connection(id, &late_socket));
+  TEST_ASSERT_EQUAL_PTR(&data_socket, connection.client_s);
+
+  server.tcp_relay_connections = NULL;
+  ur_map_free(&connections);
+}
+
+static void test_connection_can_be_bound_after_a_wrong_realm(void) {
+  authenticate_session();
+  make_connection_bind(OTHER_REALM);
+  check_owner_can_bind_after(441);
+}
+
+static void test_connection_can_be_bound_after_an_expired_nonce(void) {
+  authenticate_session();
+  make_connection_bind(SESSION_REALM);
+  stale_nonce = 600;
+  server.ctime = 1000;
+  ss.nonce_expiration_time = 999;
+  check_owner_can_bind_after(438);
+}
+
+static void test_connection_can_be_bound_after_a_wrong_key(void) {
+  authenticate_session();
+  session_key[0] ^= 1;
+  make_connection_bind(SESSION_REALM);
+  session_key[0] ^= 1;
+  check_owner_can_bind_after(401);
+}
+
+static void test_connection_expires_after_a_refused_bind(void) {
+  ur_map *connections = ur_map_create();
+  server.tcp_relay_connections = connections;
+  ss.alloc.tcp_connections = connections;
+  ioa_addr peer;
+  make_addr(&peer, PEER_A, PEER_PORT_A);
+  int err_code = 0;
+  tcp_connection *connection = create_tcp_connection(server.id, &ss.alloc, NULL, &peer, &err_code);
+  TEST_ASSERT_NOT_NULL(connection);
+  connection->state = TC_STATE_PEER_CONNECTED;
+  connection->conn_bind_timeout = set_ioa_timer(NULL, TCP_CONN_BIND_TIMEOUT, 0, tcp_conn_bind_timeout_handler,
+                                                connection, 0, "tcp_conn_bind_timeout_handler");
+  const tcp_connection_id id = connection->id;
+
+  authenticate_session();
+  make_connection_bind(OTHER_REALM);
+  ioa_socket refused_socket = {0};
+  TEST_ASSERT_EQUAL_INT(441, bind_connection(id, &refused_socket));
+  TEST_ASSERT_NOT_NULL(connection->conn_bind_timeout);
+  TEST_ASSERT_EQUAL_PTR(connection, get_tcp_connection_by_id(connections, id));
+
+  tcp_conn_bind_timeout_handler(NULL, connection);
+  TEST_ASSERT_NULL(get_tcp_connection_by_id(connections, id));
+  TEST_ASSERT_NULL(get_tcp_connection_by_peer(&ss.alloc, &peer));
+
+  ss.alloc.tcp_connections = NULL;
+  server.tcp_relay_connections = NULL;
+  ur_map_free(&connections);
+}
+
 static uint64_t routed_connection_id;
 static int capture_connection_bind_route(turnserver_id id, uint64_t cid, stun_tid *tid, ioa_socket_handle socket,
                                          int integrity, MESSAGE_TO_RELAY_TYPE type, ioa_net_data *data, int resume) {
@@ -1513,6 +1752,26 @@ static void test_refresh_uses_first_lifetime(void) {
                       &no_response, 0);
   TEST_ASSERT_EQUAL_INT(0, error);
   TEST_ASSERT_EQUAL_UINT32(600, reported_lifetime);
+  TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
+}
+
+static void test_refresh_without_lifetime_honors_a_maximum_below_the_default(void) {
+  static bool mobility = false;
+  static vint max_lifetime = 30;
+  server.mobility = &mobility;
+  server.max_allocate_lifetime = &max_lifetime;
+  msg_begin(STUN_METHOD_REFRESH, false);
+  msg_finish();
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  int constructed = 0, error = 0, no_response = 0;
+  const uint8_t *reason = NULL;
+  uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
+  handle_turn_refresh(&server, &ss, &tid, &constructed, &error, &reason, unknown, &count, &in_buffer, &response_nbh, 0,
+                      &no_response, 0);
+  TEST_ASSERT_EQUAL_INT(0, error);
+  TEST_ASSERT_EQUAL_UINT32(30, reported_lifetime);
   TEST_ASSERT_TRUE(is_allocation_valid(&ss.alloc));
 }
 
@@ -2526,6 +2785,84 @@ static void test_mobility_detach_failure_preserves_original_allocation(void) {
   ur_map_free(&server.sessions_map);
 }
 
+/* Resume ss's allocation from a new client address. Returns the error code. */
+static int resume_by_ticket(const uint8_t *family) {
+  static bool mobility = true;
+  static vint max_lifetime = 3600;
+  server.mobility = &mobility;
+  server.max_allocate_lifetime = &max_lifetime;
+  server.ctime = 1000;
+  server.sessions_map = ur_map_create();
+  server.mobile_connections_map = ur_map_create();
+  ss.id = 42;
+  ss.is_mobile = 1;
+  put_session_into_map(&ss);
+
+  ioa_socket new_path = client_socket_v4;
+  ts_ur_super_session pending = {0};
+  pending.id = 43;
+  pending.server = &server;
+  pending.client_socket = &new_path;
+
+  const uint32_t lifetime = htonl(600);
+  msg_begin(STUN_METHOD_REFRESH, false);
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_MOBILITY_TICKET,
+                                     (const uint8_t *)ss.s_mobile_id, (int)strlen(ss.s_mobile_id)));
+  TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_LIFETIME, (const uint8_t *)&lifetime, 4));
+  if (family) {
+    TEST_ASSERT_TRUE(stun_attr_add_str(test_nbh.buf, &msg_len, STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY, family, 4));
+  }
+  msg_finish();
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  int constructed = 0, error = 0, no_response = 0;
+  const uint8_t *reason = NULL;
+  uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
+  handle_turn_refresh(&server, &pending, &tid, &constructed, &error, &reason, unknown, &count, &in_buffer,
+                      &response_nbh, 0, &no_response, 0);
+
+  ur_map_free(&server.sessions_map);
+  ur_map_free(&server.mobile_connections_map);
+  return error;
+}
+
+static void test_mobility_resume_refreshes_original_allocation(void) {
+  ioa_socket relay_socket_v6 = {.family = AF_INET6, .st = UDP_SOCKET};
+  relay_endpoint_session *relays = ss.alloc.relay_sessions;
+  relays[ALLOC_IPV6_INDEX].s = &relay_socket_v6;
+  relays[ALLOC_IPV4_INDEX].expiration_time = relays[ALLOC_IPV6_INDEX].expiration_time = 1010;
+
+  TEST_ASSERT_EQUAL_INT(0, resume_by_ticket(NULL));
+  TEST_ASSERT_EQUAL_UINT32(600, reported_lifetime);
+  TEST_ASSERT_EQUAL_UINT32(1600, relays[ALLOC_IPV4_INDEX].expiration_time);
+  TEST_ASSERT_EQUAL_UINT32(1600, relays[ALLOC_IPV6_INDEX].expiration_time);
+  clear_allocation(&ss.alloc, UDP_SOCKET);
+}
+
+static void test_mobility_resume_refreshes_requested_family(void) {
+  const uint8_t ipv6[4] = {STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV6};
+  ioa_socket relay_socket_v6 = {.family = AF_INET6, .st = UDP_SOCKET};
+  relay_endpoint_session *relays = ss.alloc.relay_sessions;
+  relays[ALLOC_IPV6_INDEX].s = &relay_socket_v6;
+  relays[ALLOC_IPV4_INDEX].expiration_time = relays[ALLOC_IPV6_INDEX].expiration_time = 1010;
+
+  TEST_ASSERT_EQUAL_INT(0, resume_by_ticket(ipv6));
+  TEST_ASSERT_EQUAL_UINT32(1010, relays[ALLOC_IPV4_INDEX].expiration_time);
+  TEST_ASSERT_EQUAL_UINT32(1600, relays[ALLOC_IPV6_INDEX].expiration_time);
+  clear_allocation(&ss.alloc, UDP_SOCKET);
+}
+
+static void test_mobility_resume_rejects_family_without_relay(void) {
+  const uint8_t ipv6[4] = {STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV6};
+  relay_endpoint_session *relays = ss.alloc.relay_sessions;
+  relays[ALLOC_IPV4_INDEX].expiration_time = 1010;
+
+  TEST_ASSERT_EQUAL_INT(443, resume_by_ticket(ipv6));
+  TEST_ASSERT_EQUAL_UINT32(1010, relays[ALLOC_IPV4_INDEX].expiration_time);
+  TEST_ASSERT_EQUAL_UINT64(0, ss.mobile_pending_resume);
+}
+
 /* TCP relays are outside the UDP session-map flood this test covers. */
 static void test_noauth_tcp_without_allocation_is_not_reaped(void) {
   prepare_unallocated_udp_session();
@@ -2712,6 +3049,9 @@ int main(void) {
   RUN_TEST(test_create_permission_ignores_the_port);
   RUN_TEST(test_create_permission_without_peer_address_is_rejected);
   RUN_TEST(test_create_permission_reads_the_denied_range_under_the_lock);
+  RUN_TEST(test_create_permission_ipv6_allow_does_not_override_ipv4_deny);
+  RUN_TEST(test_create_permission_ipv6_deny_does_not_block_ipv4);
+  RUN_TEST(test_embedded_ipv4_peer_does_not_use_ipv6_allow_to_bypass_ipv4_deny);
   RUN_TEST(test_channel_bind_binds_the_peer_address);
   RUN_TEST(test_channel_bind_without_a_valid_allocation_reports_mismatch);
   RUN_TEST(test_channel_bind_uses_first_of_duplicate_peer_addresses);
@@ -2734,8 +3074,14 @@ int main(void) {
   RUN_TEST(test_allocate_ignores_later_nonempty_mobility_ticket);
   RUN_TEST(test_origin_consistency_checks_first_duplicate);
   RUN_TEST(test_connect_checks_first_peer_when_duplicate_is_allowed);
+  RUN_TEST(test_connect_to_own_service_is_forbidden);
   RUN_TEST(test_connection_bind_routes_first_connection_id);
+  RUN_TEST(test_connection_can_be_bound_after_a_wrong_realm);
+  RUN_TEST(test_connection_can_be_bound_after_an_expired_nonce);
+  RUN_TEST(test_connection_can_be_bound_after_a_wrong_key);
+  RUN_TEST(test_connection_expires_after_a_refused_bind);
   RUN_TEST(test_refresh_uses_first_lifetime);
+  RUN_TEST(test_refresh_without_lifetime_honors_a_maximum_below_the_default);
   RUN_TEST(test_refresh_routes_first_mobility_ticket);
   RUN_TEST(test_allocate_changed_origin_reloads_credentials_in_selected_realm);
   RUN_TEST(test_allocate_replay_uses_validated_oauth_realm_for_quota);
@@ -2778,6 +3124,9 @@ int main(void) {
   RUN_TEST(test_mobility_promotion_releases_pending_reservation);
   RUN_TEST(test_mobility_registration_failure_preserves_original_allocation);
   RUN_TEST(test_mobility_detach_failure_preserves_original_allocation);
+  RUN_TEST(test_mobility_resume_refreshes_original_allocation);
+  RUN_TEST(test_mobility_resume_refreshes_requested_family);
+  RUN_TEST(test_mobility_resume_rejects_family_without_relay);
   RUN_TEST(test_noauth_tcp_without_allocation_is_not_reaped);
   RUN_TEST(test_already_marked_session_is_not_reaped_again);
   RUN_TEST(test_socket_already_closing_is_not_reaped_again);

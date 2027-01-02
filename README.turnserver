@@ -295,13 +295,6 @@ Flags:
 --cli		Turn ON the CLI support. By default it is always OFF.
 			See also options --cli-ip and --cli-port.
 
---server-relay		Server relay. NON-STANDARD AND DANGEROUS OPTION.
-			Only for those applications when we want to run
-			server applications on the relay endpoints.
-			This option eliminates the IP permissions check
-			on the packets incoming to the relay endpoints.
-			See http://tools.ietf.org/search/rfc5766#section-17.2.3 .
-
 --udp-self-balance	(recommended for older Linuxes only)
 			Automatically balance UDP traffic over auxiliary servers
 			(if configured). The load balancing is using the
@@ -382,7 +375,9 @@ Options with values:
 							Set it to 0 for unlimited nonce lifetime.
 
 --max-allocate-lifetime		Set the maximum value for the allocation lifetime.
-							Default to 3600 secs.
+							Default to 3600 secs. A value below 600 secs also lowers the
+							minimum lifetime. This is an intentional deviation from
+							RFC 8656, which does not grant less than 600 secs.
 
 --channel-lifetime 	Set the lifetime for channel binding, default to 600 secs.
 					This value MUST not be changed for production purposes.
@@ -701,6 +696,12 @@ Options with values:
 			machines reachable by the turn server, but would otherwise be unreachable from the
 			internet (e.g. when the turn server is sitting behind a NAT). The 'white" and "black" peer
 			IP ranges can also be dynamically changed in the database.
+			A range uses its nonzero endpoint's IP version. A zero endpoint leaves
+			that bound open. A lone denied-peer-ip=0.0.0.0
+			or :: retains the legacy deny-all meaning; the same allowed-peer-ip entry
+			does not override deny rules. Use separate ranges to cover both versions.
+			An IPv4-embedded IPv6 peer needs an IPv4 allow rule to override an
+			IPv4 deny rule; an IPv6 allow range does not provide that exception.
 			The allowed/denied addresses (white/black lists) rules are very simple:
 			1) If there is no rule for an address, then it is allowed;
 			2) If there is an "allowed" rule that fits the address then it is allowed - no matter what;
@@ -757,9 +758,7 @@ Options with values:
 --web-admin-ip=<IP>	Local system IP address to be used for Web-admin server endpoint. Default value is 127.0.0.1.
 
 --web-admin-port=<port>  Web-admin server port. Default is 8080.
---web-admin-listen-on-workers   Enable for web-admin server to listens on STUN/TURN workers STUN/TURN ports.
-			By default it is disabled for security reasons!
-			(This behavior used to be the default behavior, and was enabled by default.)
+--web-admin-listen-on-workers   Deprecated and ignored. Use the dedicated --web-admin listener.
 
 --rfc5780			Enable RFC5780 (NAT behavior discovery).
                     Originally, if there are more than one listener address from the same

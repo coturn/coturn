@@ -217,7 +217,6 @@ typedef struct _turn_params_ {
   int verbose;
   bool turn_daemon;
   bool software_attribute;
-  bool web_admin_listen_on_workers;
 
   bool do_not_use_config_file;
 
@@ -313,7 +312,6 @@ typedef struct _turn_params_ {
   bool stun_only;
   bool no_stun;
   bool secure_stun;
-  int server_relay;
   int fingerprint;
   char rest_api_separator;
   vint stale_nonce;
@@ -331,6 +329,7 @@ typedef struct _turn_params_ {
   bool prometheus;
   uint16_t prometheus_port;
   char prometheus_address[INET6_ADDRSTRLEN];
+  ioa_addr prometheus_addr; /* prometheus_address, resolved once */
   char prometheus_path[1025];
   bool prometheus_username_labels;
   bool prometheus_tls; /* serve the metrics endpoint over HTTPS */

@@ -84,6 +84,8 @@ jobs:
       # absent: the first needs a 127.0.0.2 alias macOS does not configure by
       # default and would only SKIP, the second exercises Linux-only paths.
       # Both run in the Linux workflow.
+      - run: ./run_tests_mobility_lifetime.sh
+        working-directory: examples/
       - run: ./run_tests_mobility_quota.sh
         working-directory: examples/
       - run: ./run_tests_mobility_resume_flood.sh
@@ -163,6 +165,8 @@ jobs:
       # absent: the first needs a 127.0.0.2 alias macOS does not configure by
       # default and would only SKIP, the second exercises Linux-only paths.
       # Both run in the Linux workflow.
+      - run: ./run_tests_mobility_lifetime.sh
+        working-directory: examples/
       - run: ./run_tests_mobility_quota.sh
         working-directory: examples/
       - run: ./run_tests_mobility_resume_flood.sh

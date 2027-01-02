@@ -1340,8 +1340,7 @@ static void mp_relay_input_handler(ioa_socket_handle s, int event_type, ioa_net_
     return;
   }
 
-  turn_turnserver *server = (turn_turnserver *)ss->server;
-  if ((!server || !server->server_relay) && !allocation_get_permission(a, &data->src_addr)) {
+  if (!allocation_get_permission(a, &data->src_addr)) {
     return;
   }
 
@@ -4710,6 +4709,11 @@ void turn_close_ioa_socket_after_flush(ioa_socket_handle s) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "cannot reset SO_LINGER: %s\n", strerror(errno));
     }
     s->close_after_flush = true;
+    /* The default reset on close would drop what the kernel has not delivered yet. */
+    const struct linger so_linger = {.l_onoff = 0, .l_linger = 0};
+    if (setsockopt(s->fd, SOL_SOCKET, SO_LINGER, (const void *)&so_linger, sizeof(so_linger)) < 0) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "cannot turn off SO_LINGER: %s\n", strerror(errno));
+    }
   }
 }
 

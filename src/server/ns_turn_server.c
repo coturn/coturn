@@ -348,6 +348,14 @@ static int send_turn_message_to(turn_turnserver *server, ioa_network_buffer_hand
 
 /////////////////// Peer addr check /////////////////////////////
 
+static int turn_allowed_peer_in_range(const ioa_addr_range *range, const ioa_addr *peer_addr) {
+  /* A deny-all sentinel must not become an allow-all exception. */
+  if (range->min.ss.sa_family != 0 && addr_any(&(range->min)) && addr_any(&(range->max))) {
+    return 0;
+  }
+  return ioa_addr_in_range(range, peer_addr);
+}
+
 static int good_peer_addr(turn_turnserver *server, const char *realm, ioa_addr *peer_addr, turnsession_id session_id) {
 #define CHECK_REALM(r)                                                                                                 \
   if ((r)[0] && realm && realm[0] && strcmp((r), realm))                                                               \
@@ -379,11 +387,18 @@ static int good_peer_addr(turn_turnserver *server, const char *realm, ioa_addr *
       return 0;
     }
 
+    /* IPv6 allow ranges must not override IPv4 denies for embedded IPv4 peers. */
+    ioa_addr embedded_peer = {0};
+    const ioa_addr *allowed_peer = peer_addr;
+    if (ioa_addr_get_embedded_ipv4(peer_addr, &embedded_peer)) {
+      allowed_peer = &embedded_peer;
+    }
+
     if (server->ip_whitelist) {
       // White listing of addr ranges
       for (int i = server->ip_whitelist->ranges_number - 1; i >= 0; --i) {
         CHECK_REALM(server->ip_whitelist->rs[i].realm);
-        if (ioa_addr_in_range(&(server->ip_whitelist->rs[i].enc), peer_addr)) {
+        if (turn_allowed_peer_in_range(&(server->ip_whitelist->rs[i].enc), allowed_peer)) {
           return 1;
         }
       }
@@ -397,7 +412,7 @@ static int good_peer_addr(turn_turnserver *server, const char *realm, ioa_addr *
         // White listing of addr ranges
         for (int i = wl->ranges_number - 1; i >= 0; --i) {
           CHECK_REALM(wl->rs[i].realm);
-          if (ioa_addr_in_range(&(wl->rs[i].enc), peer_addr)) {
+          if (turn_allowed_peer_in_range(&(wl->rs[i].enc), allowed_peer)) {
             ioa_unlock_whitelist(server->e);
             return 1;
           }
@@ -1902,6 +1917,21 @@ static void mobile_abort_transition(turn_turnserver *server, ts_ur_super_session
   orig_ss->mobile_transition_deadline = 0;
 }
 
+static void turn_get_relay_families(allocation *a, int *has_ipv4, int *has_ipv6) {
+  *has_ipv4 = 0;
+  *has_ipv6 = 0;
+  for (int i = 0; i < ALLOC_PROTOCOLS_NUMBER; ++i) {
+    if (a->relay_sessions[i].s && !ioa_socket_tobeclosed(a->relay_sessions[i].s)) {
+      const int family = get_ioa_socket_address_family(a->relay_sessions[i].s);
+      if (AF_INET == family) {
+        *has_ipv4 = 1;
+      } else if (AF_INET6 == family) {
+        *has_ipv6 = 1;
+      }
+    }
+  }
+}
+
 static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss, stun_tid *tid, int *resp_constructed,
                                int *err_code, const uint8_t **reason, uint16_t *unknown_attrs, uint16_t *ua_num,
                                ioa_net_data *in_buffer, ioa_network_buffer_handle nbh, int message_integrity,
@@ -1912,19 +1942,7 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
   int af6c = 0;
   int af4 = 0;
   int af6 = 0;
-  {
-    int i;
-    for (i = 0; i < ALLOC_PROTOCOLS_NUMBER; ++i) {
-      if (a->relay_sessions[i].s && !ioa_socket_tobeclosed(a->relay_sessions[i].s)) {
-        const int family = get_ioa_socket_address_family(a->relay_sessions[i].s);
-        if (AF_INET == family) {
-          af4c = 1;
-        } else if (AF_INET6 == family) {
-          af6c = 1;
-        }
-      }
-    }
-  }
+  turn_get_relay_families(a, &af4c, &af6c);
 
   if (!is_allocation_valid(a) && !(*(server->mobility))) {
 
@@ -2001,16 +2019,18 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
         const int af_req = stun_get_requested_address_family(sar);
         {
           int is_err = 0;
+          /* A resuming session has no relays: the ticket's allocation is checked below. */
+          const bool own_relays = is_allocation_valid(a);
           switch (af_req) {
           case STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV4:
-            if (!af4c) {
+            if (own_relays && !af4c) {
               is_err = 1;
             } else {
               af4 = 1;
             }
             break;
           case STUN_ATTRIBUTE_REQUESTED_ADDRESS_FAMILY_VALUE_IPV6:
-            if (!af6c) {
+            if (own_relays && !af6c) {
               is_err = 1;
             } else {
               af6 = 1;
@@ -2135,14 +2155,26 @@ static int handle_turn_refresh(turn_turnserver *server, ts_ur_super_session *ss,
                                                          oauth_remaining_lifetime(ss));
               }
 
-              if (af4c && refresh_relay_connection(server, orig_ss, lifetime, 0, 0, 0, err_code, AF_INET) < 0) {
+              turn_get_relay_families(get_allocation_ss(orig_ss), &af4c, &af6c);
+              const bool family_mismatch = (af4 && !af4c) || (af6 && !af6c);
+              if (!af4 && !af6) {
+                af4 = af4c;
+                af6 = af6c;
+              }
+
+              if (family_mismatch) {
+
+                *err_code = 443;
+                *reason = (const uint8_t *)"Peer Address Family Mismatch (1)";
+
+              } else if (af4 && refresh_relay_connection(server, orig_ss, lifetime, 0, 0, 0, err_code, AF_INET) < 0) {
 
                 if (!(*err_code)) {
                   *err_code = 437;
                   *reason = (const uint8_t *)"Cannot refresh relay connection (internal error)";
                 }
 
-              } else if (af6c && refresh_relay_connection(server, orig_ss, lifetime, 0, 0, 0, err_code, AF_INET6) < 0) {
+              } else if (af6 && refresh_relay_connection(server, orig_ss, lifetime, 0, 0, 0, err_code, AF_INET6) < 0) {
 
                 if (!(*err_code)) {
                   *err_code = 437;
@@ -2618,7 +2650,7 @@ static void tcp_peer_accept_connection(ioa_socket_handle s, void *arg) {
       return;
     }
 
-    if (!can_accept_tcp_connection_from_peer(a, peer_addr, server->server_relay)) {
+    if (!can_accept_tcp_connection_from_peer(a, peer_addr)) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: peer has no permission to connect\n", __FUNCTION__);
       close_ioa_socket(s);
       FUNCEND;
@@ -2749,6 +2781,9 @@ static int handle_turn_connect(turn_turnserver *server, ts_ur_super_session *ss,
       if (!good_peer_addr(server, ss->realm_options.name, &peer_addr, ss->id)) {
         *err_code = 403;
         *reason = (const uint8_t *)"Forbidden IP";
+      } else if (ioa_is_own_service(&peer_addr)) {
+        *err_code = 403;
+        *reason = (const uint8_t *)"Forbidden port";
       } else {
         tcp_start_connection_to_peer(server, ss, tid, a, &peer_addr, err_code, reason);
       }
@@ -2914,6 +2949,8 @@ int turnserver_accept_tcp_client_data_connection(turn_turnserver *server, tcp_co
             return 0;
 
           } else if (!err_code) {
+            /* Only a successful request uses up the id: after an error the client can try again. */
+            get_and_clean_tcp_connection_by_id(server->tcp_relay_connections, tcid);
             tc->state = TC_STATE_READY;
             tc->client_s = s;
             s_to_delete = NULL;
@@ -2930,10 +2967,6 @@ int turnserver_accept_tcp_client_data_connection(turn_turnserver *server, tcp_co
           }
         }
       }
-    }
-
-    if (tc) {
-      get_and_clean_tcp_connection_by_id(server->tcp_relay_connections, tcid);
     }
 
     if (!resp_constructed) {
@@ -2982,8 +3015,10 @@ int turnserver_accept_tcp_client_data_connection(turn_turnserver *server, tcp_co
       if (register_callback_on_ioa_socket(server->e, s, IOA_EV_READ, NULL, NULL, 1) < 0) {
         TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: cannot set TCP tmp client data input callback\n", __FUNCTION__);
         ioa_network_buffer_delete(server->e, nbh);
-      } else {
-        send_data_from_ioa_socket_nbh(s, NULL, nbh, TTL_IGNORE, TOS_IGNORE, NULL);
+      } else if (send_data_from_ioa_socket_nbh(s, NULL, nbh, TTL_IGNORE, TOS_IGNORE, NULL) >= 0 && s_to_delete) {
+        /* The answer is only queued yet, and the client needs the new nonce in it to try again. */
+        turn_close_ioa_socket_after_flush(s_to_delete);
+        s_to_delete = NULL;
       }
     }
   }
@@ -3408,13 +3443,7 @@ static int handle_turn_send(turn_turnserver *server, ts_ur_super_session *ss, in
 
     } else if (!addr_any(&peer_addr) && addr_get_port(&peer_addr) != 0 && len >= 0) {
 
-      turn_permission_info *tinfo = NULL;
-
-      if (!(server->server_relay)) {
-        tinfo = allocation_get_permission(a, &peer_addr);
-      }
-
-      if (tinfo || (server->server_relay)) {
+      if (allocation_get_permission(a, &peer_addr)) {
 
         if (register_multiplex_peer(server, ss, &peer_addr, err_code, reason) < 0) {
           return 0;
@@ -5195,20 +5224,8 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
   const SOCKET_APP_TYPE sat = get_ioa_socket_app_type(ss->client_socket);
   const int is_padding_mandatory = is_stream_socket(st);
 
-  if (sat == HTTP_CLIENT_SOCKET) {
-
-    if (server->verbose) {
-      ((char *)ioa_network_buffer_data(in_buffer->nbh))[ioa_network_buffer_get_size(in_buffer->nbh)] = 0;
-      TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: HTTP connection input: %s\n", __FUNCTION__,
-                    (char *)ioa_network_buffer_data(in_buffer->nbh));
-    }
-
-    handle_http_echo(ss->client_socket);
-
-  } else if (sat == HTTPS_CLIENT_SOCKET) {
-
-    //???
-
+  if (sat == HTTPS_CLIENT_SOCKET) {
+    /* Let the pending HTTP error response flush before closing. */
   } else if (stun_is_channel_message_str(ioa_network_buffer_data(in_buffer->nbh), &blen, &chnum,
                                          is_padding_mandatory)) {
 
@@ -5293,33 +5310,6 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
                                                      ioa_network_buffer_get_size(in_buffer->nbh), server->acme_redirect,
                                                      ss->client_socket) == 0)) {
           ss->to_be_closed = true;
-          return 0;
-        } else if (*server->web_admin_listen_on_workers) {
-          if (st == TLS_SOCKET) {
-            set_ioa_socket_app_type(ss->client_socket, HTTPS_CLIENT_SOCKET);
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: %s (%s %s) request: %zu\n", __FUNCTION__, proto,
-                          get_ioa_socket_cipher(ss->client_socket), get_ioa_socket_ssl_method(ss->client_socket),
-                          ioa_network_buffer_get_size(in_buffer->nbh));
-            if (server->send_https_socket) {
-              TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s socket to be detached: %p, st=%d, sat=%d\n", __FUNCTION__,
-                            ss->client_socket, get_ioa_socket_type(ss->client_socket),
-                            get_ioa_socket_app_type(ss->client_socket));
-              ioa_socket_handle new_s = detach_ioa_socket(ss->client_socket);
-              if (new_s) {
-                TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s new detached socket: %p, st=%d, sat=%d\n", __FUNCTION__, new_s,
-                              get_ioa_socket_type(new_s), get_ioa_socket_app_type(new_s));
-                server->send_https_socket(new_s);
-              }
-              ss->to_be_closed = true;
-            }
-          } else {
-            set_ioa_socket_app_type(ss->client_socket, HTTP_CLIENT_SOCKET);
-            if (server->verbose) {
-              TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: %s request: %zu\n", __FUNCTION__, proto,
-                            ioa_network_buffer_get_size(in_buffer->nbh));
-            }
-            handle_http_echo(ss->client_socket);
-          }
           return 0;
         } else if (*server->respond_http_unsupported) {
           /* Our incoming connection is HTTP, but we are not serving the
@@ -5552,16 +5542,13 @@ static void peer_input_handler(ioa_socket_handle s, int event_type, ioa_net_data
     return;
   }
 
-  uint16_t chnum = 0;
-
-  ioa_network_buffer_handle nbh = NULL;
-
-  turn_permission_info *tinfo = allocation_get_permission(a, &(in_buffer->src_addr));
-  if (tinfo) {
-    chnum = get_turn_channel_number(tinfo, &(in_buffer->src_addr));
-  } else if (!(server->server_relay)) {
+  turn_permission_info *tinfo = allocation_get_permission(a, &in_buffer->src_addr);
+  if (!tinfo) {
     return;
   }
+
+  const uint16_t chnum = get_turn_channel_number(tinfo, &in_buffer->src_addr);
+  ioa_network_buffer_handle nbh = NULL;
 
   if (chnum) {
 
@@ -5649,15 +5636,15 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
                       release_allocation_quota_cb raqcb, ioa_addr *external_ip, bool *check_origin, bool *no_tcp_relay,
                       bool *no_udp_relay, vintp stale_nonce, vintp max_allocate_lifetime, vintp channel_lifetime,
                       vintp permission_lifetime, bool *stun_only, bool *no_stun, bool software_attribute,
-                      bool *web_admin_listen_on_workers, turn_server_addrs_list_t *alternate_servers_list,
+                      turn_server_addrs_list_t *alternate_servers_list,
                       turn_server_addrs_list_t *tls_alternate_servers_list,
                       turn_server_addrs_list_t *tcp_alternate_servers_list,
                       turn_server_addrs_list_t *udp_alternate_servers_list, turn_server_addrs_list_t *aux_servers_list,
                       int self_udp_balance, bool *no_multicast_peers, bool *allow_loopback_peers,
                       ip_range_list_t *ip_whitelist, ip_range_list_t *ip_blacklist,
-                      send_socket_to_relay_cb send_socket_to_relay, bool *secure_stun, bool *mobility, int server_relay,
-                      send_turn_session_info_cb send_turn_session_info, send_https_socket_cb send_https_socket,
-                      int sock_buf_size, allocate_bps_cb allocate_bps_func, int oauth, const char *oauth_server_name,
+                      send_socket_to_relay_cb send_socket_to_relay, bool *secure_stun, bool *mobility,
+                      send_turn_session_info_cb send_turn_session_info, int sock_buf_size,
+                      allocate_bps_cb allocate_bps_func, int oauth, const char *oauth_server_name,
                       const char *acme_redirect, ALLOCATION_DEFAULT_ADDRESS_FAMILY allocation_default_address_family,
                       bool *log_binding, bool *stun_backward_compatibility, bool *rfc5766_channel_numbers,
                       bool *respond_http_unsupported, bool include_reason_string,
@@ -5683,9 +5670,7 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
   server->allow_loopback_peers = allow_loopback_peers;
   server->secure_stun = secure_stun;
   server->mobility = mobility;
-  server->server_relay = server_relay;
   server->send_turn_session_info = send_turn_session_info;
-  server->send_https_socket = send_https_socket;
   server->sock_buf_size = sock_buf_size;
   server->oauth = oauth;
   if (oauth) {
@@ -5714,7 +5699,6 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
   server->stun_only = stun_only;
   server->no_stun = no_stun;
   server->software_attribute = software_attribute;
-  server->web_admin_listen_on_workers = web_admin_listen_on_workers;
 
   server->dont_fragment = dont_fragment;
   server->fingerprint = fingerprint;

@@ -104,6 +104,37 @@ static void test_policy_writes_require_superuser(void) {
   TEST_ASSERT_EQUAL_INT(37, realm.options.perf_options.max_bps);
 }
 
+static void test_legacy_mixed_family_peer_range_is_normalized(void) {
+  ip_range_list_t list = {0};
+  const char *range = "10.0.0.0-2001:db8::ffff";
+  TEST_ASSERT_EQUAL_INT(0, add_ip_list_range(range, "alpha", &list));
+  TEST_ASSERT_EQUAL_INT(2, list.ranges_number);
+  for (size_t i = 0; i < list.ranges_number; ++i) {
+    TEST_ASSERT_EQUAL_STRING(range, list.rs[i].str);
+    TEST_ASSERT_EQUAL_STRING("alpha", list.rs[i].realm);
+    TEST_ASSERT_EQUAL_INT(list.rs[i].enc.min.ss.sa_family, list.rs[i].enc.max.ss.sa_family);
+  }
+
+  const char *inside[] = {
+      "10.0.0.0",   "10.1.2.3",       "255.255.255.255", "::", "2001:db8::1", "2001:db8::ffff", "::ffff:10.1.2.3",
+      "::10.1.2.3", "2002:a01:203::", "64:ff9b::a01:203"};
+  const char *outside[] = {"9.255.255.255", "2001:db8::1:0", "2001:db9::1"};
+  for (size_t i = 0; i < sizeof(inside) / sizeof(inside[0]); ++i) {
+    ioa_addr peer = {0};
+    TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)inside[i], 0, &peer));
+    TEST_ASSERT_TRUE_MESSAGE(ioa_addr_in_range(&list.rs[0].enc, &peer) || ioa_addr_in_range(&list.rs[1].enc, &peer),
+                             inside[i]);
+  }
+  for (size_t i = 0; i < sizeof(outside) / sizeof(outside[0]); ++i) {
+    ioa_addr peer = {0};
+    TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)outside[i], 0, &peer));
+    TEST_ASSERT_FALSE_MESSAGE(ioa_addr_in_range(&list.rs[0].enc, &peer) || ioa_addr_in_range(&list.rs[1].enc, &peer),
+                              outside[i]);
+  }
+  free(list.rs);
+  TEST_ASSERT_EQUAL_INT(-1, check_new_ip_list_range(range));
+}
+
 /* A malformed range can not be added, but a stored one can still be deleted. */
 static void test_malformed_peer_ranges_are_not_added(void) {
   const char *ranges[] = {"10.0.0.0-", "-10.0.0.0", "10.0.0.9-10.0.0.1", "10.0.0.0-2001:db8::1"};
@@ -170,6 +201,79 @@ static void test_origin_post_requires_superuser(void) {
   TEST_ASSERT_EQUAL_INT(0, writes);
 }
 
+static bool is_own_service(const char *ip, uint16_t port) {
+  ioa_addr addr = {0};
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)ip, port, &addr));
+  return ioa_is_own_service(&addr);
+}
+
+static void test_own_service_is_a_local_address_with_a_service_port(void) {
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", 9641));
+  turn_params.prometheus = true;
+  turn_params.prometheus_port = 9641;
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.1", 9641));
+#if defined(__linux__)
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.2", 9641));
+#endif
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", 9642));
+  /* A peer elsewhere can use the same port. */
+  TEST_ASSERT_FALSE(is_own_service("203.0.113.1", 9641));
+  turn_params.prometheus = false;
+}
+
+/* Something else can use the same port on the other addresses of the host. */
+static void test_own_service_with_an_address_is_only_there(void) {
+  turn_params.prometheus = true;
+  turn_params.prometheus_port = 9641;
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"127.0.0.2", 0, &turn_params.prometheus_addr));
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.2", 9641));
+  TEST_ASSERT_TRUE(is_own_service("::ffff:127.0.0.2", 9641));
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", 9641));
+  addr_set_any(&turn_params.prometheus_addr);
+  turn_params.prometheus = false;
+
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.2", WEB_ADMIN_DEFAULT_PORT));
+  use_web_admin = 1;
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"127.0.0.2", 0, &web_admin_addr));
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.2", WEB_ADMIN_DEFAULT_PORT));
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", WEB_ADMIN_DEFAULT_PORT));
+  addr_set_any(&web_admin_addr);
+  use_web_admin = 0;
+
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.2", CLI_DEFAULT_PORT));
+  use_cli = true;
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)"127.0.0.2", 0, &cli_addr));
+  TEST_ASSERT_TRUE(is_own_service("127.0.0.2", CLI_DEFAULT_PORT));
+  TEST_ASSERT_FALSE(is_own_service("127.0.0.1", CLI_DEFAULT_PORT));
+  addr_set_any(&cli_addr);
+  use_cli = false;
+}
+
+static bool cli_is_at(const char *listener, const char *ip) {
+  TEST_ASSERT_EQUAL_INT(0, make_ioa_addr((const uint8_t *)listener, 0, &cli_addr));
+  use_cli = true;
+  const bool found = is_own_service(ip, CLI_DEFAULT_PORT);
+  use_cli = false;
+  addr_set_any(&cli_addr);
+  return found;
+}
+
+static void test_own_service_address_families(void) {
+  /* A mapped address is the same listener as the IPv4 address in it. */
+  TEST_ASSERT_TRUE(cli_is_at("::ffff:127.0.0.2", "127.0.0.2"));
+  TEST_ASSERT_TRUE(cli_is_at("::ffff:127.0.0.2", "::ffff:127.0.0.2"));
+  TEST_ASSERT_FALSE(cli_is_at("::ffff:127.0.0.2", "127.0.0.1"));
+  TEST_ASSERT_TRUE(cli_is_at("::ffff:0.0.0.0", "127.0.0.1"));
+
+  /* A 6to4 address is a listener of its own. */
+  TEST_ASSERT_TRUE(cli_is_at("2002:cb00:7101::1", "2002:cb00:7101::1"));
+  TEST_ASSERT_FALSE(cli_is_at("2002:cb00:7101::1", "203.0.113.1"));
+
+  /* An IPv4 socket does not accept IPv6 connections. */
+  TEST_ASSERT_TRUE(cli_is_at("0.0.0.0", "::ffff:127.0.0.1"));
+  TEST_ASSERT_FALSE(cli_is_at("0.0.0.0", "::1"));
+}
+
 static void test_invalid_ids(void) {
   dispatch("/ps?cs=42x");
   dispatch("/ps?cs=-1");
@@ -224,7 +328,11 @@ int main(void) {
   RUN_TEST(test_account_throttle_survives_source_rotation);
   RUN_TEST(test_policy_writes_require_superuser);
   RUN_TEST(test_malformed_peer_ranges_are_not_added);
+  RUN_TEST(test_legacy_mixed_family_peer_range_is_normalized);
   RUN_TEST(test_scope_from_authenticated_account);
+  RUN_TEST(test_own_service_is_a_local_address_with_a_service_port);
+  RUN_TEST(test_own_service_with_an_address_is_only_there);
+  RUN_TEST(test_own_service_address_families);
   RUN_TEST(test_invalid_ids);
   RUN_TEST(test_peer_controls_follow_role);
   RUN_TEST(test_origin_post_requires_superuser);
