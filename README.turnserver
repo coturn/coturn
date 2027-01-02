@@ -135,6 +135,7 @@ User database settings:
 			then set in this option the file path of the secret key. The key which is used to encrypt MySQL password.
 			Warning: If this option is set, then MySQL password must be set in "mysql-userdb" option in encrypted format!
 			If you want to use cleartext password then do not set this option!
+			The server does not start if 16 bytes cannot be read from the file.
 -J, --mongo-userdb	User database connection string for MongoDB.
 		This database can be used for long-term credentials mechanism,
 		and it can store the secret value
