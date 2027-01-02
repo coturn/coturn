@@ -106,6 +106,9 @@ jobs:
       - run: ./run_tests_prom.sh
         working-directory: examples/
         if: ${{ contains(matrix.os, 'ubuntu') }}
+      - run: python3 ./run_tests_prom_idle.py
+        working-directory: examples/
+        if: ${{ contains(matrix.os, 'ubuntu') }}
 
       # Regression cover for shipped security fixes. These drive raw STUN over
       # python3, so a missing interpreter must not silently skip them here.
