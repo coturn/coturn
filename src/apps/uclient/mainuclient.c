@@ -154,7 +154,6 @@ static char Usage[] =
     "	-R	Negative protocol tests.\n"
     "	-O	DOS attack mode (quick connect and exit).\n"
     "	-M	ICE Mobility engaged.\n"
-    "	-I	Do not set permissions on TURN relay endpoints\n"
     "	-G	Generate extra requests (create permissions, channel bind).\n"
     "	-B	Random disconnect after a few initial packets.\n"
     "	-Z	Dual allocation (implies -c).\n"
