@@ -126,7 +126,6 @@ turn_params_t turn_params = {
     TURN_VERBOSE_NONE, /* verbose */
     false,             /* turn_daemon */
     false,             /* no_software_attribute */
-    false,             /* web_admin_listen_on_workers */
 
     false, /* do_not_use_config_file */
 
@@ -1515,12 +1514,7 @@ static char Usage[] =
     "                        Default: 127.0.0.1\n"
     " --web-admin-port=<port>			Web-admin server port.\n"
     "                        Default: 8080\n"
-    " --web-admin-listen-on-workers			Enable for web-admin server to listens on STUN/TURN workers "
-    "STUN/TURN ports.\n"
-    "						By default it is disabled for security reasons!\n"
-    "						(This behavior used to be the default behavior, and was enabled by "
-    "default.)\n"
-    "                        Default: false\n"
+    " --web-admin-listen-on-workers			Deprecated and ignored. Use --web-admin on a dedicated port.\n"
     " --server-relay					Server relay. NON-STANDARD AND DANGEROUS OPTION. Only for "
     "those applications\n"
     "						when we want to run server applications on the relay endpoints.\n"
@@ -2443,7 +2437,9 @@ static void set_option(int c, char *value) {
     web_admin_port = get_port_value(value);
     break;
   case WEB_ADMIN_LISTEN_ON_WORKERS_OPT:
-    turn_params.web_admin_listen_on_workers = get_bool_value(value);
+    TURN_LOG_FUNC(
+        TURN_LOG_LEVEL_WARNING,
+        "Option --web-admin-listen-on-workers is deprecated and ignored. Use --web-admin on a dedicated port.\n");
     break;
 #if defined(WINDOWS)
     // TODO: implement it!!!

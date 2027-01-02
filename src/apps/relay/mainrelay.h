@@ -217,7 +217,6 @@ typedef struct _turn_params_ {
   int verbose;
   bool turn_daemon;
   bool software_attribute;
-  bool web_admin_listen_on_workers;
 
   bool do_not_use_config_file;
 
