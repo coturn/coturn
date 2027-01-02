@@ -13,11 +13,44 @@
 
 #include "acme.h"
 
+#include "ns_ioalib_impl.h"
+
 #include "unity.h"
 
 #include <string.h>
 
-void setUp(void) {}
+// The engine functions that an accepted request needs.
+static uint8_t sent[2048];
+static size_t sent_len;
+static int send_result;
+
+ioa_network_buffer_handle ioa_network_buffer_allocate(ioa_engine_handle e) {
+  (void)e;
+  return (ioa_network_buffer_handle)sent;
+}
+
+uint8_t *ioa_network_buffer_data(ioa_network_buffer_handle nbh) { return (uint8_t *)nbh; }
+
+void ioa_network_buffer_set_size(ioa_network_buffer_handle nbh, size_t len) {
+  (void)nbh;
+  sent_len = len;
+}
+
+int send_data_from_ioa_socket_nbh(ioa_socket_handle s, ioa_addr *dest_addr, ioa_network_buffer_handle nbh, int ttl,
+                                  int tos, int *skip) {
+  (void)s;
+  (void)dest_addr;
+  (void)nbh;
+  (void)ttl;
+  (void)tos;
+  (void)skip;
+  return send_result;
+}
+
+void setUp(void) {
+  sent_len = 0;
+  send_result = 0;
+}
 void tearDown(void) {}
 
 // A non-NULL placeholder handle: rejected requests return before dereferencing
@@ -78,6 +111,31 @@ void test_null_url_is_rejected(void) {
   TEST_ASSERT_EQUAL_INT(1, try_acme_redirect(req, sizeof(req), NULL, dummy_socket()));
 }
 
+static int redirect_valid_request(void) {
+  static turn_turnserver server;
+  static ts_ur_super_session session;
+  static ioa_socket socket;
+  session.server = &server;
+  socket.session = &session;
+
+  char req[] = "GET /.well-known/acme-challenge/abcdefghijklmnop HTTP/1.1\r\nHost: a\r\n\r\n";
+  return try_acme_redirect(req, strlen(req), URL, &socket);
+}
+
+void test_redirect_is_sent(void) {
+  const char *head = "HTTP/1.1 301 Moved Permanently\r\n";
+  TEST_ASSERT_EQUAL_INT(0, redirect_valid_request());
+  TEST_ASSERT_LESS_THAN_size_t(sizeof(sent), sent_len);
+  sent[sent_len] = 0;
+  TEST_ASSERT_EQUAL_MEMORY(head, sent, strlen(head));
+  TEST_ASSERT_NOT_NULL(strstr((char *)sent, "\r\nLocation: " URL "abcdefghijklmnop\r\n"));
+}
+
+void test_failed_send_is_reported(void) {
+  send_result = -1;
+  TEST_ASSERT_EQUAL_INT(3, redirect_valid_request());
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_non_acme_get_is_rejected);
@@ -85,5 +143,7 @@ int main(void) {
   RUN_TEST(test_bad_char_is_rejected);
   RUN_TEST(test_oversized_request_is_rejected);
   RUN_TEST(test_null_url_is_rejected);
+  RUN_TEST(test_redirect_is_sent);
+  RUN_TEST(test_failed_send_is_reported);
   return UNITY_END();
 }

@@ -22,10 +22,6 @@
 #include "acme.h"
 #include "ns_ioalib_impl.h"
 
-#if !defined(_MSC_VER)
-#include <unistd.h>
-#endif
-
 #define GET_ACME_PREFIX "GET /.well-known/acme-challenge/"
 #define GET_ACME_PREFIX_LEN 32
 
@@ -107,19 +103,17 @@ int try_acme_redirect(char *req, size_t len, const char *url, ioa_socket_handle 
 
   size_t rlen = strlen(http_response);
 
-#ifdef LIBEV_OK
   ioa_network_buffer_handle nbh_acme = ioa_network_buffer_allocate(s->e);
   uint8_t *data = ioa_network_buffer_data(nbh_acme);
   memcpy(data, http_response, rlen);
   ioa_network_buffer_set_size(nbh_acme, rlen);
-  send_data_from_ioa_socket_nbh(s, NULL, nbh_acme, TTL_IGNORE, TOS_IGNORE, NULL);
-#else
-  if (write(s->fd, http_response, rlen) == -1) {
-    TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "Sending redirect to '%s%s' failed", url, path);
-  } else if (((turn_turnserver *)s->session->server)->verbose) {
+  if (send_data_from_ioa_socket_nbh(s, NULL, nbh_acme, TTL_IGNORE, TOS_IGNORE, NULL) < 0) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "Sending redirect to '%s%s' failed\n", url, path);
+    return 3;
+  }
+  if (((turn_turnserver *)s->session->server)->verbose) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "ACME redirected to %s%s\n", url, path);
   }
-#endif
 
   return 0;
 }

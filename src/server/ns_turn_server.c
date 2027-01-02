@@ -5306,7 +5306,7 @@ static int read_client_connection(turn_turnserver *server, ts_ur_super_session *
         if ((st == TCP_SOCKET) && (try_acme_redirect((char *)ioa_network_buffer_data(in_buffer->nbh),
                                                      ioa_network_buffer_get_size(in_buffer->nbh), server->acme_redirect,
                                                      ss->client_socket) == 0)) {
-          ss->to_be_closed = true;
+          turn_close_ioa_socket_after_flush(ss->client_socket);
           return 0;
         } else if (*server->respond_http_unsupported) {
           /* Our incoming connection is HTTP, but we are not serving the
