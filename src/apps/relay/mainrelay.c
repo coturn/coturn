@@ -2870,6 +2870,11 @@ static void set_option(int c, char *value) {
     STRCPY(turn_params.dh_file, value);
     break;
   case SECRET_KEY_OPT:
+    /* An empty path means "no key file", and the MySQL password would be sent without decryption. */
+    if (!value || !value[0]) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: --secret-key-file is set, but the file name is empty\n");
+      exit(-1);
+    }
     STRCPY(turn_params.secret_key_file, value);
     break;
   case PKEY_FILE_OPT:
