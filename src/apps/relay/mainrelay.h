@@ -197,6 +197,7 @@ typedef struct _turn_params_ {
   char ec_curve_name[33];
 
   char ca_cert_file[1025];
+  char crl_file[1025];
   char cert_file[1025];
   char pkey_file[1025];
   bool rpk_enabled;

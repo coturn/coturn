@@ -141,6 +141,10 @@ cd examples
                                 # a certificate, that TLS and DTLS clients with
                                 # one can resume a session, and that a changed
                                 # CA ends the saved sessions.
+./run_tests_client_crl.sh       # pins that --CRL-file refuses revoked client
+                                # certificates, also after a reload with SIGUSR2
+                                # and with a saved session, and that a CRL that
+                                # can't be loaded doesn't replace the last one.
 ./run_tests_md5_unavailable.sh  # pins that --use-auth-secret refuses to
                                 # start when the OpenSSL providers cannot
                                 # supply MD5 (base provider only). Needs

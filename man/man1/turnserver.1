@@ -1045,6 +1045,18 @@ By default, no CA is set and no client certificate check is performed.
 .RS
 .TP
 .B
+\fB\-\-CRL\-file\fP
+Certificate revocation lists in PEM format. With \-\-CA\-file, client
+certificates that are on a list are refused.
+.RE
+There must be a current list of each CA in the chain of a client
+certificate, the client is refused otherwise. Signal SIGUSR2 reloads
+the file together with the certificates. It applies to new connections.
+By default, revocation is not checked.
+
+.RS
+.TP
+.B
 \fB\-\-ec\-curve\-name\fP
 Curve name for EC ciphers, if supported by OpenSSL
 library (TLS and DTLS). The default value is prime256v1,
