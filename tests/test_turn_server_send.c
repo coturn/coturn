@@ -126,7 +126,9 @@ SOCKET_TYPE get_ioa_socket_type(const ioa_socket_handle s) { return s->st; }
 int ioa_socket_tobeclosed(const ioa_socket_handle s) { return s->tobeclosed; }
 
 void set_ioa_socket_tobeclosed(ioa_socket_handle s) { s->tobeclosed = 1; }
-void turn_close_ioa_socket_after_flush(ioa_socket_handle s) { UNUSED_ARG(s); }
+
+static ioa_socket_handle closed_after_flush;
+void turn_close_ioa_socket_after_flush(ioa_socket_handle s) { closed_after_flush = s; }
 
 ioa_socket_handle detach_ioa_socket(ioa_socket_handle s) {
   UNUSED_ARG(s);
@@ -152,6 +154,10 @@ void set_ioa_socket_session(ioa_socket_handle s, ts_ur_super_session *session) {
     mobility_attached = session;
   }
 }
+
+void set_ioa_socket_sub_session(ioa_socket_handle s, tcp_connection *tc) { s->sub_session = tc; }
+
+void set_ioa_socket_app_type(ioa_socket_handle s, SOCKET_APP_TYPE sat) { s->sat = sat; }
 
 SOCKET_APP_TYPE get_ioa_socket_app_type(ioa_socket_handle s) {
   UNUSED_ARG(s);
@@ -318,6 +324,13 @@ void ioa_unlock_blacklist(ioa_engine_handle e) {
   if (on_blacklist_unlock) {
     on_blacklist_unlock();
   }
+}
+
+static bool peer_is_own_service;
+
+bool ioa_is_own_service(const ioa_addr *addr) {
+  UNUSED_ARG(addr);
+  return peer_is_own_service;
 }
 
 /* ---------------------------------------------------------------- *
@@ -1533,6 +1546,150 @@ static void test_connect_checks_first_peer_when_duplicate_is_allowed(void) {
   uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
   handle_turn_connect(&server, &ss, &tid, &error, &reason, unknown, &count, &in_buffer);
   TEST_ASSERT_EQUAL_INT(403, error);
+}
+
+static void test_connect_to_own_service_is_forbidden(void) {
+  ioa_addr peer;
+  make_addr(&peer, PEER_A, PEER_PORT_A);
+  peer_is_own_service = true;
+  ss.is_tcp_relay = true;
+  msg_begin(STUN_METHOD_CONNECT, false);
+  msg_add_peer(&peer);
+  msg_finish();
+
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  int error = 0;
+  const uint8_t *reason = NULL;
+  uint16_t unknown[MAX_NUMBER_OF_UNKNOWN_ATTRS] = {0}, count = 0;
+  handle_turn_connect(&server, &ss, &tid, &error, &reason, unknown, &count, &in_buffer);
+  peer_is_own_service = false;
+  TEST_ASSERT_EQUAL_INT(403, error);
+}
+
+/* Returns the error code of the answer, or 0 if the connection is bound to `data_socket`. */
+static int bind_connection(tcp_connection_id id, ioa_socket_handle data_socket) {
+  ioa_net_data in_buffer = {.nbh = &test_nbh};
+  stun_tid tid;
+  stun_tid_from_message_str(test_nbh.buf, test_nbh.len, &tid);
+  data_socket->family = AF_INET;
+  data_socket->st = TCP_SOCKET;
+  mobility_detached = data_socket; /* the only other socket that takes a callback here */
+  mobility_detached_closes = 0;
+  closed_after_flush = NULL;
+
+  const int ret = turnserver_accept_tcp_client_data_connection(&server, id, &tid, data_socket, 0, &in_buffer, 0);
+  TEST_ASSERT_EQUAL_PTR(data_socket, sent_capture.s);
+  int err_code = 0;
+  uint8_t err_msg[1025];
+  if (stun_is_error_response_str(sent_capture.payload, sent_capture.len, &err_code, err_msg, sizeof(err_msg))) {
+    TEST_ASSERT_EQUAL_INT(-1, ret);
+    /* The answer is still in the output queue. */
+    TEST_ASSERT_EQUAL_PTR(data_socket, closed_after_flush);
+    TEST_ASSERT_EQUAL_UINT(0, mobility_detached_closes);
+    return err_code;
+  }
+  TEST_ASSERT_TRUE(stun_is_success_response_str(sent_capture.payload, sent_capture.len));
+  TEST_ASSERT_EQUAL_INT(0, ret);
+  return 0;
+}
+
+/* Anyone can send a ConnectionBind, so an error must leave the connection to its owner, who can
+ * then still bind it and relay data. The request to be refused is in the fixture buffer. */
+static void check_owner_can_bind_after(int expected_error) {
+  const uint8_t wire_id[4] = {0x01, 0x02, 0x03, 0x04};
+  tcp_connection_id id;
+  memcpy(&id, wire_id, sizeof(id));
+
+  ioa_socket peer_socket = {.family = AF_INET, .st = TCP_SOCKET};
+  tcp_connection connection = {.id = id, .state = TC_STATE_PEER_CONNECTED, .peer_s = &peer_socket, .owner = &ss.alloc};
+  ur_map *connections = ur_map_create();
+  ur_map_put(connections, (ur_map_key_type)id, (ur_map_value_type)&connection);
+  server.tcp_relay_connections = connections;
+
+  ioa_socket refused_socket = {0};
+  TEST_ASSERT_EQUAL_INT(expected_error, bind_connection(id, &refused_socket));
+  TEST_ASSERT_EQUAL_PTR(&connection, get_tcp_connection_by_id(connections, id));
+  TEST_ASSERT_NULL(connection.client_s);
+
+  ioa_socket data_socket = {0};
+  make_connection_bind(SESSION_REALM);
+  TEST_ASSERT_EQUAL_INT(0, bind_connection(id, &data_socket));
+  TEST_ASSERT_EQUAL_PTR(&data_socket, connection.client_s);
+  TEST_ASSERT_NULL(get_tcp_connection_by_id(connections, id));
+
+  test_nbh.offset = 0;
+  test_nbh.coffset = 0;
+  memcpy(test_nbh.buf, "ping", 4);
+  test_nbh.len = 4;
+  ioa_net_data data = {.nbh = &test_nbh};
+  tcp_client_input_handler_rfc6062data(&data_socket, IOA_EV_READ, &data, &connection, 0);
+  TEST_ASSERT_EQUAL_PTR(&peer_socket, sent_capture.s);
+  TEST_ASSERT_EQUAL_size_t(4, sent_capture.len);
+  TEST_ASSERT_EQUAL_MEMORY("ping", sent_capture.payload, 4);
+
+  /* The id is used up now. */
+  ioa_socket late_socket = {0};
+  make_connection_bind(SESSION_REALM);
+  TEST_ASSERT_EQUAL_INT(400, bind_connection(id, &late_socket));
+  TEST_ASSERT_EQUAL_PTR(&data_socket, connection.client_s);
+
+  server.tcp_relay_connections = NULL;
+  ur_map_free(&connections);
+}
+
+static void test_connection_can_be_bound_after_a_wrong_realm(void) {
+  authenticate_session();
+  make_connection_bind(OTHER_REALM);
+  check_owner_can_bind_after(441);
+}
+
+static void test_connection_can_be_bound_after_an_expired_nonce(void) {
+  authenticate_session();
+  make_connection_bind(SESSION_REALM);
+  stale_nonce = 600;
+  server.ctime = 1000;
+  ss.nonce_expiration_time = 999;
+  check_owner_can_bind_after(438);
+}
+
+static void test_connection_can_be_bound_after_a_wrong_key(void) {
+  authenticate_session();
+  session_key[0] ^= 1;
+  make_connection_bind(SESSION_REALM);
+  session_key[0] ^= 1;
+  check_owner_can_bind_after(401);
+}
+
+static void test_connection_expires_after_a_refused_bind(void) {
+  ur_map *connections = ur_map_create();
+  server.tcp_relay_connections = connections;
+  ss.alloc.tcp_connections = connections;
+  ioa_addr peer;
+  make_addr(&peer, PEER_A, PEER_PORT_A);
+  int err_code = 0;
+  tcp_connection *connection = create_tcp_connection(server.id, &ss.alloc, NULL, &peer, &err_code);
+  TEST_ASSERT_NOT_NULL(connection);
+  connection->state = TC_STATE_PEER_CONNECTED;
+  connection->conn_bind_timeout = set_ioa_timer(NULL, TCP_CONN_BIND_TIMEOUT, 0, tcp_conn_bind_timeout_handler,
+                                                connection, 0, "tcp_conn_bind_timeout_handler");
+  const tcp_connection_id id = connection->id;
+
+  authenticate_session();
+  make_connection_bind(OTHER_REALM);
+  ioa_socket refused_socket = {0};
+  TEST_ASSERT_EQUAL_INT(441, bind_connection(id, &refused_socket));
+  TEST_ASSERT_NOT_NULL(connection->conn_bind_timeout);
+  TEST_ASSERT_EQUAL_PTR(connection, get_tcp_connection_by_id(connections, id));
+
+  tcp_conn_bind_timeout_handler(NULL, connection);
+  TEST_ASSERT_NULL(get_tcp_connection_by_id(connections, id));
+  TEST_ASSERT_NULL(get_tcp_connection_by_peer(&ss.alloc, &peer));
+
+  ss.alloc.tcp_connections = NULL;
+  server.tcp_relay_connections = NULL;
+  ur_map_free(&connections);
 }
 
 static uint64_t routed_connection_id;
@@ -2917,7 +3074,12 @@ int main(void) {
   RUN_TEST(test_allocate_ignores_later_nonempty_mobility_ticket);
   RUN_TEST(test_origin_consistency_checks_first_duplicate);
   RUN_TEST(test_connect_checks_first_peer_when_duplicate_is_allowed);
+  RUN_TEST(test_connect_to_own_service_is_forbidden);
   RUN_TEST(test_connection_bind_routes_first_connection_id);
+  RUN_TEST(test_connection_can_be_bound_after_a_wrong_realm);
+  RUN_TEST(test_connection_can_be_bound_after_an_expired_nonce);
+  RUN_TEST(test_connection_can_be_bound_after_a_wrong_key);
+  RUN_TEST(test_connection_expires_after_a_refused_bind);
   RUN_TEST(test_refresh_uses_first_lifetime);
   RUN_TEST(test_refresh_without_lifetime_honors_a_maximum_below_the_default);
   RUN_TEST(test_refresh_routes_first_mobility_ticket);

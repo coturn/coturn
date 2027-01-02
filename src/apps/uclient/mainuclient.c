@@ -94,8 +94,6 @@ SHATYPE shatype = SHATYPE_DEFAULT;
 
 bool mobility = false;
 
-bool no_permissions = false;
-
 bool extra_requests = false;
 
 char origin[STUN_MAX_ORIGIN_SIZE + 1] = "\0";
@@ -154,8 +152,6 @@ static char Usage[] =
     "	-R	Negative protocol tests.\n"
     "	-O	DOS attack mode (quick connect and exit).\n"
     "	-M	ICE Mobility engaged.\n"
-    "	-I	Do not set permissions on TURN relay endpoints\n"
-    "		(for testing the non-standard server relay functionality).\n"
     "	-G	Generate extra requests (create permissions, channel bind).\n"
     "	-B	Random disconnect after a few initial packets.\n"
     "	-Z	Dual allocation (implies -c).\n"
@@ -342,9 +338,6 @@ int main(int argc, char **argv) {
       break;
     case 'F':
       STRCPY(cipher_suite, optarg);
-      break;
-    case 'I':
-      no_permissions = true;
       break;
     case 'M':
       mobility = true;

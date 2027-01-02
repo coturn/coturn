@@ -101,6 +101,8 @@ jobs:
         working-directory: examples/
       - run: ./run_tests_mobility_original_delete.sh
         working-directory: examples/
+      - run: ./run_tests_connection_bind_retry.sh
+        working-directory: examples/
       - run: ./run_tests_prom.sh
         working-directory: examples/
         if: ${{ contains(matrix.os, 'ubuntu') }}

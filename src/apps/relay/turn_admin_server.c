@@ -786,8 +786,6 @@ static void cli_print_configuration(struct cli_session *cs) {
       cli_print_str(cs, turn_params.relay_ifname, "relay-ifname", 0);
     }
 
-    cli_print_flag(cs, turn_params.server_relay, "server-relay", 0);
-
     cli_print_flag(cs, turn_params.no_udp_relay, "no-udp-relay", 1);
     cli_print_flag(cs, turn_params.no_tcp_relay, "no-tcp-relay", 1);
 
@@ -1802,6 +1800,53 @@ static void https_finish_page(struct str_buffer *sb, ioa_socket_handle s, int cc
   str_buffer_free(sb);
 }
 
+static bool is_local_address(const ioa_addr *addr) {
+  ioa_addr local = {0};
+  addr_cpy(&local, addr);
+  addr_set_port(&local, 0);
+  const evutil_socket_t fd = socket(local.ss.sa_family, ADMIN_STREAM_SOCKET_TYPE, ADMIN_STREAM_SOCKET_PROTOCOL);
+  if (fd < 0) {
+    return true;
+  }
+  const int ret = addr_bind(fd, &local, 1, 0, TCP_SOCKET);
+#if defined(WINDOWS)
+  const bool is_local = ret == 0 || socket_errno() != WSAEADDRNOTAVAIL;
+#else
+  const bool is_local = ret == 0 || socket_errno() != EADDRNOTAVAIL;
+#endif
+  socket_closesocket(fd);
+  return is_local;
+}
+
+/* A listener without an address of its own accepts connections to every local address of its family. */
+static bool is_listener_address(const ioa_addr *listener, const ioa_addr *addr) {
+  if (!addr_any_no_port(listener)) {
+    return addr_eq_no_port(listener, addr);
+  }
+  return !(listener->ss.sa_family == AF_INET && addr->ss.sa_family == AF_INET6) && is_local_address(addr);
+}
+
+static bool is_reached_by(const ioa_addr *listener, int port, const ioa_addr *addr) {
+  if (addr_get_port(addr) != port) {
+    return false;
+  }
+  /* A socket bound to ::ffff:a.b.c.d is reached at a.b.c.d. */
+  ioa_addr mapped_listener = {0};
+  if (listener->ss.sa_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&listener->s6.sin6_addr) &&
+      ioa_addr_get_embedded_ipv4(listener, &mapped_listener)) {
+    listener = &mapped_listener;
+  }
+  ioa_addr embedded = {0};
+  return is_listener_address(listener, addr) ||
+         (ioa_addr_get_embedded_ipv4(addr, &embedded) && is_listener_address(listener, &embedded));
+}
+
+bool ioa_is_own_service(const ioa_addr *addr) {
+  return (use_cli && is_reached_by(&cli_addr, cli_port, addr)) ||
+         (use_web_admin && is_reached_by(&web_admin_addr, web_admin_port, addr)) ||
+         (turn_params.prometheus && is_reached_by(&turn_params.prometheus_addr, turn_params.prometheus_port, addr));
+}
+
 static AS_FORM get_form(const char *path) {
   if (path) {
     size_t i = 0;
@@ -2295,8 +2340,6 @@ static void write_pc_page(ioa_socket_handle s) {
         if (turn_params.relay_ifname[0]) {
           https_print_str(sb, turn_params.relay_ifname, "relay-ifname", 0);
         }
-
-        https_print_flag(sb, turn_params.server_relay, "server-relay", 0);
 
         https_print_flag(sb, turn_params.no_udp_relay, "no-udp-relay", "no-udp-relay");
         https_print_flag(sb, turn_params.no_tcp_relay, "no-tcp-relay", "no-tcp-relay");

@@ -147,7 +147,6 @@ extern bool dos;
 extern bool random_disconnect;
 extern SHATYPE shatype;
 extern bool mobility;
-extern bool no_permissions;
 extern bool extra_requests;
 extern band_limit_t bps;
 extern bool dual_allocation;

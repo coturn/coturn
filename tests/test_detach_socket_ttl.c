@@ -202,6 +202,27 @@ static void test_shared_relay_survives_peer_send_error_and_close_check(void) {
   free(e);
 }
 
+/* Closing a TCP socket resets the connection, unless the close waits for queued data. */
+static void test_close_after_flush_does_not_reset_the_connection(void) {
+  ioa_engine_handle e = make_engine();
+  evutil_socket_t fd = socket(AF_INET, SOCK_STREAM, 0);
+  TEST_ASSERT_TRUE(fd >= 0);
+  ioa_socket_handle s = create_ioa_socket_from_fd(e, fd, NULL, TCP_SOCKET, CLIENT_SOCKET, NULL, NULL);
+  TEST_ASSERT_NOT_NULL(s);
+
+  struct linger so_linger = {0};
+  socklen_t len = sizeof(so_linger);
+  TEST_ASSERT_EQUAL_INT(0, getsockopt(fd, SOL_SOCKET, SO_LINGER, (void *)&so_linger, &len));
+  TEST_ASSERT_TRUE(so_linger.l_onoff != 0);
+
+  turn_close_ioa_socket_after_flush(s);
+  TEST_ASSERT_EQUAL_INT(0, getsockopt(fd, SOL_SOCKET, SO_LINGER, (void *)&so_linger, &len));
+  TEST_ASSERT_TRUE(so_linger.l_onoff == 0);
+
+  close_ioa_socket(s);
+  free(e);
+}
+
 static void test_detach_moves_pending_udp_slot(void) {
   ioa_engine_handle e = make_engine();
   ioa_addr local = {0};
@@ -267,6 +288,7 @@ static void test_closing_all_pending_children_restores_every_source_budget(void)
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_close_after_flush_does_not_reset_the_connection);
   RUN_TEST(test_detach_moves_pending_udp_slot);
   RUN_TEST(test_closing_all_pending_children_restores_every_source_budget);
   RUN_TEST(test_detach_new_fd_rejects_stale_child_ttl_tos_cache);

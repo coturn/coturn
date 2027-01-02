@@ -126,7 +126,6 @@ turn_params_t turn_params = {
     TURN_VERBOSE_NONE, /* verbose */
     false,             /* turn_daemon */
     false,             /* no_software_attribute */
-    false,             /* web_admin_listen_on_workers */
 
     false, /* do_not_use_config_file */
 
@@ -205,7 +204,6 @@ turn_params_t turn_params = {
     false,                              /* stun_only */
     false,                              /* no_stun */
     false,                              /* secure_stun */
-    0,                                  /* server_relay */
     0,                                  /* fingerprint */
     ':',                                /* rest_api_separator */
     STUN_DEFAULT_NONCE_EXPIRATION_TIME, /* stale_nonce */
@@ -223,6 +221,7 @@ turn_params_t turn_params = {
     false,                              /* prometheus disabled by default */
     DEFAULT_PROM_SERVER_PORT,           /* prometheus port */
     "",                                 /* prometheus address */
+    {{0}},                              /* resolved prometheus address */
     "/metrics",                         /* prometheus path */
     false, /* prometheus username labelling disabled by default when prometheus is enabled */
     false, /* prometheus TLS (HTTPS) disabled by default */
@@ -1515,18 +1514,7 @@ static char Usage[] =
     "                        Default: 127.0.0.1\n"
     " --web-admin-port=<port>			Web-admin server port.\n"
     "                        Default: 8080\n"
-    " --web-admin-listen-on-workers			Enable for web-admin server to listens on STUN/TURN workers "
-    "STUN/TURN ports.\n"
-    "						By default it is disabled for security reasons!\n"
-    "						(This behavior used to be the default behavior, and was enabled by "
-    "default.)\n"
-    "                        Default: false\n"
-    " --server-relay					Server relay. NON-STANDARD AND DANGEROUS OPTION. Only for "
-    "those applications\n"
-    "						when we want to run server applications on the relay endpoints.\n"
-    "						This option eliminates the IP permissions check on the packets\n"
-    "						incoming to the relay endpoints.\n"
-    "                        Default: false\n"
+    " --web-admin-listen-on-workers			Deprecated and ignored. Use --web-admin on a dedicated port.\n"
     " --cli-max-output-sessions			Maximum number of output sessions in ps CLI command.\n"
     "						This value can be changed on-the-fly in CLI. The default value is "
     "256.\n"
@@ -1790,7 +1778,6 @@ enum EXTRA_OPTS {
   WEB_ADMIN_IP_OPT,
   WEB_ADMIN_PORT_OPT,
   WEB_ADMIN_LISTEN_ON_WORKERS_OPT,
-  SERVER_RELAY_OPT,
   CLI_MAX_SESSIONS_OPT,
   EC_CURVE_NAME_OPT,
   DH566_OPT,
@@ -1976,7 +1963,6 @@ static const struct myoption long_options[] = {
     {"web-admin-ip", required_argument, NULL, WEB_ADMIN_IP_OPT},
     {"web-admin-port", required_argument, NULL, WEB_ADMIN_PORT_OPT},
     {"web-admin-listen-on-workers", optional_argument, NULL, WEB_ADMIN_LISTEN_ON_WORKERS_OPT},
-    {"server-relay", optional_argument, NULL, SERVER_RELAY_OPT},
     {"cli-max-output-sessions", required_argument, NULL, CLI_MAX_SESSIONS_OPT},
     {"ec-curve-name", required_argument, NULL, EC_CURVE_NAME_OPT},
     {"dh566", optional_argument, NULL, DH566_OPT},
@@ -2423,9 +2409,6 @@ static void set_option(int c, char *value) {
   case CLI_MAX_SESSIONS_OPT:
     cli_max_output_sessions = atoi(value);
     break;
-  case SERVER_RELAY_OPT:
-    turn_params.server_relay = get_bool_value(value);
-    break;
   case MOBILITY_OPT:
     turn_params.mobility = get_bool_value(value);
     break;
@@ -2462,7 +2445,9 @@ static void set_option(int c, char *value) {
     web_admin_port = get_port_value(value);
     break;
   case WEB_ADMIN_LISTEN_ON_WORKERS_OPT:
-    turn_params.web_admin_listen_on_workers = get_bool_value(value);
+    TURN_LOG_FUNC(
+        TURN_LOG_LEVEL_WARNING,
+        "Option --web-admin-listen-on-workers is deprecated and ignored. Use --web-admin on a dedicated port.\n");
     break;
 #if defined(WINDOWS)
     // TODO: implement it!!!
@@ -2759,6 +2744,12 @@ static void set_option(int c, char *value) {
     break;
   case PROMETHEUS_ADDRESS_OPT:
     STRCPY(turn_params.prometheus_address, value);
+    if (!turn_params.prometheus_address[0]) {
+      addr_set_any(&turn_params.prometheus_addr);
+    } else if (make_ioa_addr((const uint8_t *)value, 0, &turn_params.prometheus_addr) < 0) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot set prometheus address: %s\n", value);
+      memset(&turn_params.prometheus_addr, 0, sizeof(turn_params.prometheus_addr));
+    }
     break;
   case PROMETHEUS_PATH_OPT:
     STRCPY(turn_params.prometheus_path, value);
@@ -3978,10 +3969,6 @@ int main(int argc, char **argv) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "\nCONFIG ERROR: --min-port (%u) must not be greater than --max-port (%u).\n",
                   (unsigned int)turn_params.min_port, (unsigned int)turn_params.max_port);
     exit(-1);
-  }
-
-  if (turn_params.server_relay) {
-    TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "CONFIG: WARNING: --server-relay: NON-STANDARD AND DANGEROUS OPTION.\n");
   }
 
 #if !defined(TURN_NO_SQLITE)

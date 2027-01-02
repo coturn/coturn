@@ -685,11 +685,7 @@ tcp_connection *get_tcp_connection_by_peer(allocation *a, ioa_addr *peer_addr) {
   return NULL;
 }
 
-bool can_accept_tcp_connection_from_peer(allocation *a, ioa_addr *peer_addr, int server_relay) {
-  if (server_relay) {
-    return true;
-  }
-
+bool can_accept_tcp_connection_from_peer(allocation *a, ioa_addr *peer_addr) {
   if (a && peer_addr) {
     return get_from_turn_permission_hashtable(&(a->addr_to_perm), peer_addr) != NULL;
   }
