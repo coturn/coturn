@@ -1097,6 +1097,34 @@ static void test_oauth_token_timestamp_window(void) {
   TEST_ASSERT_FALSE(stun_oauth_token_expiration(UINT64_MAX, 60, UINT64_MAX, &expiration));
 }
 
+static void test_allocate_lifetime_stays_between_default_and_maximum(void) {
+  TEST_ASSERT_EQUAL_UINT32(600, stun_adjust_allocate_lifetime(0, 3600, 0));
+  TEST_ASSERT_EQUAL_UINT32(600, stun_adjust_allocate_lifetime(30, 3600, 0));
+  TEST_ASSERT_EQUAL_UINT32(601, stun_adjust_allocate_lifetime(601, 3600, 0));
+  TEST_ASSERT_EQUAL_UINT32(3600, stun_adjust_allocate_lifetime(3601, 3600, 0));
+  TEST_ASSERT_EQUAL_UINT32(600, stun_adjust_allocate_lifetime(0, 600, 0));
+}
+
+static void test_allocate_lifetime_never_exceeds_a_maximum_below_the_default(void) {
+  const turn_time_t requested[] = {0, 1, 29, 30, 31, 599, 600, 601, 3600, UINT32_MAX};
+  for (size_t i = 0; i < sizeof(requested) / sizeof(requested[0]); ++i) {
+    TEST_ASSERT_EQUAL_UINT32(30, stun_adjust_allocate_lifetime(requested[i], 30, 0));
+    TEST_ASSERT_EQUAL_UINT32(599, stun_adjust_allocate_lifetime(requested[i], 599, 0));
+  }
+}
+
+static void test_allocate_lifetime_is_capped_by_the_oauth_token(void) {
+  TEST_ASSERT_EQUAL_UINT32(20, stun_adjust_allocate_lifetime(0, 30, 20));
+  TEST_ASSERT_EQUAL_UINT32(30, stun_adjust_allocate_lifetime(0, 30, 40));
+  TEST_ASSERT_EQUAL_UINT32(40, stun_adjust_allocate_lifetime(0, 3600, 40));
+}
+
+/* Zero would delete the allocation on refresh. */
+static void test_allocate_lifetime_default_survives_a_zero_maximum(void) {
+  TEST_ASSERT_EQUAL_UINT32(600, stun_adjust_allocate_lifetime(0, 0, 0));
+  TEST_ASSERT_EQUAL_UINT32(600, stun_adjust_allocate_lifetime(30, 0, 0));
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_init_request_produces_valid_stun_header);
@@ -1157,5 +1185,9 @@ int main(void) {
   RUN_TEST(test_binding_requires_magic_cookie);
   RUN_TEST(test_binding_response_address_attrs_by_compat_mode);
   RUN_TEST(test_oauth_token_timestamp_window);
+  RUN_TEST(test_allocate_lifetime_stays_between_default_and_maximum);
+  RUN_TEST(test_allocate_lifetime_never_exceeds_a_maximum_below_the_default);
+  RUN_TEST(test_allocate_lifetime_is_capped_by_the_oauth_token);
+  RUN_TEST(test_allocate_lifetime_default_survives_a_zero_maximum);
   return UNITY_END();
 }
