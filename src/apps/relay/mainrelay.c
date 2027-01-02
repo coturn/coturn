@@ -101,6 +101,7 @@ turn_params_t turn_params = {
     "", /*ec_curve_name*/
 
     "",                     /*ca_cert_file*/
+    "",                     /*crl_file*/
     "turn_server_cert.pem", /*cert_file*/
     "turn_server_pkey.pem", /*pkey_file*/
     false,                  /*rpk_enabled*/
@@ -1306,6 +1307,11 @@ static char Usage[] =
     "						By default, no CA is set and no client certificate check is "
     "performed.\n"
     "                        Default: none\n"
+    " --CRL-file		<filename>		Certificate revocation lists in PEM format. With --CA-file, "
+    "client\n"
+    "						certificates that are on a list are refused. There must be a\n"
+    "						current list of each CA in the chain of a client certificate.\n"
+    "                        Default: none, revocation is not checked\n"
     " --ec-curve-name	<curve-name>		Curve name for EC ciphers, if supported by OpenSSL\n"
     "						library (TLS and DTLS). The default value is prime256v1,\n"
     "						if pre-OpenSSL 1.0.2 is used. With OpenSSL 1.0.2+,\n"
@@ -1764,6 +1770,7 @@ enum EXTRA_OPTS {
   PIDFILE_OPT,
   SECURE_STUN_OPT,
   CA_FILE_OPT,
+  CRL_FILE_OPT,
   DH_FILE_OPT,
   NO_STUN_OPT,
   PROC_USER_OPT,
@@ -1950,6 +1957,7 @@ static const struct myoption long_options[] = {
     {"pidfile", required_argument, NULL, PIDFILE_OPT},
     {"secure-stun", optional_argument, NULL, SECURE_STUN_OPT},
     {"CA-file", required_argument, NULL, CA_FILE_OPT},
+    {"CRL-file", required_argument, NULL, CRL_FILE_OPT},
     {"dh-file", required_argument, NULL, DH_FILE_OPT},
     {"proc-user", required_argument, NULL, PROC_USER_OPT},
     {"proc-group", required_argument, NULL, PROC_GROUP_OPT},
@@ -2856,6 +2864,9 @@ static void set_option(int c, char *value) {
     break;
   case CA_FILE_OPT:
     STRCPY(turn_params.ca_cert_file, value);
+    break;
+  case CRL_FILE_OPT:
+    STRCPY(turn_params.crl_file, value);
     break;
   case DH_FILE_OPT:
     STRCPY(turn_params.dh_file, value);
@@ -4300,6 +4311,11 @@ static void adjust_key_file_names(void) {
   if (turn_params.ca_cert_file[0]) {
     adjust_key_file_name(turn_params.ca_cert_file, "CA", 1);
   }
+  if (turn_params.crl_file[0] && turn_params.ca_cert_file[0]) {
+    adjust_key_file_name(turn_params.crl_file, "CRL", 1);
+  } else if (turn_params.crl_file[0]) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "--CRL-file has no effect without --CA-file\n");
+  }
   adjust_key_file_name(turn_params.cert_file, "certificate", 1);
   adjust_key_file_name(turn_params.pkey_file, "private key", 1);
   if (turn_params.dh_file[0]) {
@@ -4501,6 +4517,16 @@ static int ServerALPNCallback(SSL *ssl, const unsigned char **out, unsigned char
   return SSL_TLSEXT_ERR_ALERT_FATAL;
 }
 
+/* Returns false if the file has no list. No client certificate is accepted then. */
+static bool load_crl_file(SSL_CTX *ctx) {
+  X509_STORE *store = SSL_CTX_get_cert_store(ctx);
+  X509_LOOKUP *lookup = X509_STORE_add_lookup(store, X509_LOOKUP_file());
+
+  X509_STORE_set_flags(store, X509_V_FLAG_CRL_CHECK | X509_V_FLAG_CRL_CHECK_ALL);
+
+  return lookup && X509_load_crl_file(lookup, turn_params.crl_file, X509_FILETYPE_PEM) > 0;
+}
+
 static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *method) {
   SSL_CTX *ctx = SSL_CTX_new(method);
   int err = 0;
@@ -4544,6 +4570,11 @@ static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *metho
     }
 
     SSL_CTX_set_client_CA_list(ctx, SSL_load_client_CA_file(turn_params.ca_cert_file));
+
+    if (turn_params.crl_file[0] && !load_crl_file(ctx)) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot load CRL from file: %s\n", turn_params.crl_file);
+      err = 1;
+    }
 
     /* Set to require peer (client) certificate verification */
     SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT | SSL_VERIFY_CLIENT_ONCE, NULL);
