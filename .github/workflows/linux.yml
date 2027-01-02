@@ -79,6 +79,8 @@ jobs:
         working-directory: examples/
       - run: python3 ./run_tests_no_even_port.py
         working-directory: examples/
+      - run: python3 ./run_tests_accept_pause.py
+        working-directory: examples/
       - run: python3 ./run_tests_peer_ip_ranges.py
         working-directory: examples/
       - run: ./run_tests_dtls_plaintext_reject.sh

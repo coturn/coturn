@@ -156,6 +156,10 @@ bash ./run_tests_secret_key_file.sh  # pins that turnadmin -E/-v and
                                 # build, also that the key decrypts the
                                 # --mysql-userdb password without TLS (needs
                                 # python3; SKIPs that part otherwise).
+python3 ./run_tests_accept_pause.py  # pins that the TCP listener pauses when
+                                # accept() fails for lack of file descriptors,
+                                # and accepts again later. Needs prlimit and
+                                # /proc; SKIPs otherwise.
 bash ./run_tests_proc_user.sh   # pins that a server started by root with
                                 # --proc-user also gives up the root group.
                                 # Needs root and /proc; SKIPs otherwise.
