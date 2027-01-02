@@ -89,9 +89,11 @@
 #include "ns_ioalib_impl.h"
 
 #include <openssl/aes.h>
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L && !defined(LIBRESSL_VERSION_NUMBER)
 #include <openssl/decoder.h>
-#include <openssl/err.h>
 #include <openssl/param_build.h>
+#endif
+#include <openssl/err.h>
 #include <openssl/pem.h>
 #include <openssl/ssl.h>
 
