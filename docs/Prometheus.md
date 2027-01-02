@@ -83,6 +83,12 @@ Then scrape with `https://<host>:9641/metrics`. If `--prometheus-tls` is set
 but no certificate/key can be loaded, the exporter logs an error and does not
 start.
 
+## Connection limits
+
+The exporter closes a connection after 10 seconds without traffic and accepts
+at most 32 connections at a time from one IP address. A scraper whose
+connection was closed opens a new one for the next scrape.
+
 ## Allocation gauge
 
 `turn_total_allocations` is the number of live TURN allocations. Each series
