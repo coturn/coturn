@@ -2737,7 +2737,9 @@ static void set_option(int c, char *value) {
     break;
   case PROMETHEUS_ADDRESS_OPT:
     STRCPY(turn_params.prometheus_address, value);
-    if (make_ioa_addr((const uint8_t *)value, 0, &turn_params.prometheus_addr) < 0) {
+    if (!turn_params.prometheus_address[0]) {
+      addr_set_any(&turn_params.prometheus_addr);
+    } else if (make_ioa_addr((const uint8_t *)value, 0, &turn_params.prometheus_addr) < 0) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot set prometheus address: %s\n", value);
       memset(&turn_params.prometheus_addr, 0, sizeof(turn_params.prometheus_addr));
     }

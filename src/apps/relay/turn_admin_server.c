@@ -1810,7 +1810,12 @@ static bool is_local_address(const ioa_addr *addr) {
   if (fd < 0) {
     return true;
   }
-  const bool is_local = addr_bind(fd, &local, 1, 0, TCP_SOCKET) == 0;
+  const int ret = addr_bind(fd, &local, 1, 0, TCP_SOCKET);
+#if defined(WINDOWS)
+  const bool is_local = ret == 0 || socket_errno() != WSAEADDRNOTAVAIL;
+#else
+  const bool is_local = ret == 0 || socket_errno() != EADDRNOTAVAIL;
+#endif
   socket_closesocket(fd);
   return is_local;
 }
