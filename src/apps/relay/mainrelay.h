@@ -312,7 +312,6 @@ typedef struct _turn_params_ {
   bool stun_only;
   bool no_stun;
   bool secure_stun;
-  int server_relay;
   int fingerprint;
   char rest_api_separator;
   vint stale_nonce;

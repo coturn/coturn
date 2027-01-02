@@ -204,7 +204,6 @@ turn_params_t turn_params = {
     false,                              /* stun_only */
     false,                              /* no_stun */
     false,                              /* secure_stun */
-    0,                                  /* server_relay */
     0,                                  /* fingerprint */
     ':',                                /* rest_api_separator */
     STUN_DEFAULT_NONCE_EXPIRATION_TIME, /* stale_nonce */
@@ -1515,11 +1514,6 @@ static char Usage[] =
     " --web-admin-port=<port>			Web-admin server port.\n"
     "                        Default: 8080\n"
     " --web-admin-listen-on-workers			Deprecated and ignored. Use --web-admin on a dedicated port.\n"
-    " --server-relay					Server relay. NON-STANDARD AND DANGEROUS OPTION. Only for "
-    "those applications\n"
-    "						when we want to run server applications on the relay endpoints.\n"
-    "						This option eliminates the IP permissions check on the packets\n"
-    "						incoming to the relay endpoints.\n"
     "                        Default: false\n"
     " --cli-max-output-sessions			Maximum number of output sessions in ps CLI command.\n"
     "						This value can be changed on-the-fly in CLI. The default value is "
@@ -1783,7 +1777,6 @@ enum EXTRA_OPTS {
   WEB_ADMIN_IP_OPT,
   WEB_ADMIN_PORT_OPT,
   WEB_ADMIN_LISTEN_ON_WORKERS_OPT,
-  SERVER_RELAY_OPT,
   CLI_MAX_SESSIONS_OPT,
   EC_CURVE_NAME_OPT,
   DH566_OPT,
@@ -1969,7 +1962,6 @@ static const struct myoption long_options[] = {
     {"web-admin-ip", required_argument, NULL, WEB_ADMIN_IP_OPT},
     {"web-admin-port", required_argument, NULL, WEB_ADMIN_PORT_OPT},
     {"web-admin-listen-on-workers", optional_argument, NULL, WEB_ADMIN_LISTEN_ON_WORKERS_OPT},
-    {"server-relay", optional_argument, NULL, SERVER_RELAY_OPT},
     {"cli-max-output-sessions", required_argument, NULL, CLI_MAX_SESSIONS_OPT},
     {"ec-curve-name", required_argument, NULL, EC_CURVE_NAME_OPT},
     {"dh566", optional_argument, NULL, DH566_OPT},
@@ -2397,9 +2389,6 @@ static void set_option(int c, char *value) {
     break;
   case CLI_MAX_SESSIONS_OPT:
     cli_max_output_sessions = atoi(value);
-    break;
-  case SERVER_RELAY_OPT:
-    turn_params.server_relay = get_bool_value(value);
     break;
   case MOBILITY_OPT:
     turn_params.mobility = get_bool_value(value);
@@ -3958,10 +3947,6 @@ int main(int argc, char **argv) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "\nCONFIG ERROR: --min-port (%u) must not be greater than --max-port (%u).\n",
                   (unsigned int)turn_params.min_port, (unsigned int)turn_params.max_port);
     exit(-1);
-  }
-
-  if (turn_params.server_relay) {
-    TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "CONFIG: WARNING: --server-relay: NON-STANDARD AND DANGEROUS OPTION.\n");
   }
 
 #if !defined(TURN_NO_SQLITE)

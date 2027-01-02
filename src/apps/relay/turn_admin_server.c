@@ -786,8 +786,6 @@ static void cli_print_configuration(struct cli_session *cs) {
       cli_print_str(cs, turn_params.relay_ifname, "relay-ifname", 0);
     }
 
-    cli_print_flag(cs, turn_params.server_relay, "server-relay", 0);
-
     cli_print_flag(cs, turn_params.no_udp_relay, "no-udp-relay", 1);
     cli_print_flag(cs, turn_params.no_tcp_relay, "no-tcp-relay", 1);
 
@@ -2342,8 +2340,6 @@ static void write_pc_page(ioa_socket_handle s) {
         if (turn_params.relay_ifname[0]) {
           https_print_str(sb, turn_params.relay_ifname, "relay-ifname", 0);
         }
-
-        https_print_flag(sb, turn_params.server_relay, "server-relay", 0);
 
         https_print_flag(sb, turn_params.no_udp_relay, "no-udp-relay", "no-udp-relay");
         https_print_flag(sb, turn_params.no_tcp_relay, "no-tcp-relay", "no-tcp-relay");
