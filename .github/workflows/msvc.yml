@@ -11,6 +11,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   # https://github.com/microsoft/vcpkg/releases/tag/2025.07.25
   VCPKGGITCOMMITID: dd3097e305afa53f7b4312371f62058d2e665320
@@ -38,7 +41,9 @@ jobs:
     permissions:
       security-events: write  # required for all CodeQL to report detected outcomes
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Create directories
         run: |
@@ -112,7 +117,9 @@ jobs:
       run:
         shell: cmd
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install NSIS for packaging
         uses: repolevedavaj/install-nsis@v1.3.0
@@ -157,7 +164,7 @@ jobs:
         if: ${{ matrix.BUILD_TYPE == 'Release' }}
 
       - name: Update artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: coturn_msvc-${{ matrix.VCPKG_PLATFORM_TOOLSET }}-${{ matrix.CMAKE_GENERATOR_PLATFORM }}-${{ matrix.BUILD_SHARED_LIBS }}
           path: |
