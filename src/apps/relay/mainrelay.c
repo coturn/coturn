@@ -4551,6 +4551,10 @@ static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *metho
     /* Set the verification depth to 9 */
     SSL_CTX_set_verify_depth(ctx, 9);
 
+    /* OpenSSL refuses to resume a session with a client certificate if this is not set. */
+    static const unsigned char session_id_context[] = "turnserver";
+    SSL_CTX_set_session_id_context(ctx, session_id_context, sizeof(session_id_context) - 1);
+
   } else {
     SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
   }

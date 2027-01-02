@@ -137,6 +137,10 @@ cd examples
 ./run_tests_dtls_default.sh     # pins that the DTLS listeners stay down
                                 # unless --dtls is given, that --dtls brings
                                 # them up
+./run_tests_client_cert.sh      # pins that --CA-file refuses clients without
+                                # a certificate, that TLS and DTLS clients with
+                                # one can resume a session, and that a changed
+                                # CA ends the saved sessions.
 ./run_tests_md5_unavailable.sh  # pins that --use-auth-secret refuses to
                                 # start when the OpenSSL providers cannot
                                 # supply MD5 (base provider only). Needs
