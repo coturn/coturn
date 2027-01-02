@@ -73,6 +73,8 @@ jobs:
         working-directory: examples/
       - run: ./run_tests_tls_versions.sh
         working-directory: examples/
+      - run: ./run_tests_client_cert.sh
+        working-directory: examples/
       - run: python3 ./run_tests_https_unsupported.py
         working-directory: examples/
       - run: python3 ./run_tests_no_even_port.py
