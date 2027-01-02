@@ -51,6 +51,7 @@ extern "C" {
 
 #define TCP_PEER_CONN_TIMEOUT (30)
 #define TCP_CONN_BIND_TIMEOUT (30)
+#define TCP_HALF_CLOSED_TIMEOUT (5)
 
 ////////////// Network session ////////////////
 
@@ -98,9 +99,11 @@ struct _tcp_connection {
   ioa_socket_handle peer_s;
   ioa_timer_handle peer_conn_timeout;
   ioa_timer_handle conn_bind_timeout;
+  ioa_timer_handle half_closed_timeout; /* runs while the client has sent its FIN and the peer has not */
   stun_tid tid;
   void *owner; // a
   bool done;
+  bool peer_closed; /* peer_s is gone, but the client has not received all of its data yet */
   unsent_buffer ub_to_client;
 };
 

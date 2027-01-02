@@ -175,6 +175,26 @@ static void test_delete_reuses_a_hole_without_growing(void) {
   TEST_ASSERT_EQUAL_INT(508, err);
 }
 
+static void test_closed_peer_can_be_connected_again_but_still_counts(void) {
+  test_distinct_ports_on_one_ip_fill_the_cap();
+
+  ioa_addr peer = v4(1);
+  tcp_connection *draining = get_tcp_connection_by_peer(&alloc, &peer);
+  TEST_ASSERT_NOT_NULL(draining);
+  draining->peer_closed = true;
+  TEST_ASSERT_NULL(get_tcp_connection_by_peer(&alloc, &peer));
+
+  int err = 0;
+  TEST_ASSERT_NULL(add_peer(&alloc, &peer, &err));
+  TEST_ASSERT_EQUAL_INT(508, err);
+
+  delete_tcp_connection(alloc.tcs.elems[1]);
+  tcp_connection *tc = add_peer(&alloc, &peer, &err);
+  TEST_ASSERT_NOT_NULL(tc);
+  TEST_ASSERT_EQUAL_INT(0, err);
+  TEST_ASSERT_EQUAL_PTR(tc, get_tcp_connection_by_peer(&alloc, &peer));
+}
+
 static void test_same_port_on_another_ip_is_a_different_connection(void) {
   ioa_addr a = v4(9);
   ioa_addr b = {0};
@@ -284,6 +304,7 @@ int main(void) {
   RUN_TEST(test_duplicate_at_cap_is_446);
   RUN_TEST(test_cap_holds_after_connection_bind_drops_the_map_entry);
   RUN_TEST(test_delete_reuses_a_hole_without_growing);
+  RUN_TEST(test_closed_peer_can_be_connected_again_but_still_counts);
   RUN_TEST(test_same_port_on_another_ip_is_a_different_connection);
   RUN_TEST(test_ipv6_ports_count_toward_the_same_cap);
   RUN_TEST(test_cap_is_per_allocation);
