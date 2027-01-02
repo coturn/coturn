@@ -1335,8 +1335,7 @@ static void mp_relay_input_handler(ioa_socket_handle s, int event_type, ioa_net_
     return;
   }
 
-  turn_turnserver *server = (turn_turnserver *)ss->server;
-  if ((!server || !server->server_relay) && !allocation_get_permission(a, &data->src_addr)) {
+  if (!allocation_get_permission(a, &data->src_addr)) {
     return;
   }
 

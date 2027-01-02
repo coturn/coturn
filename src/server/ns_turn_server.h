@@ -188,9 +188,6 @@ struct _turn_turnserver {
   bool *mobility;
   ur_map *mobile_connections_map;
 
-  /* Server relay */
-  int server_relay;
-
   /* Bandwidth draft: */
   allocate_bps_cb allocate_bps_func;
 
@@ -271,7 +268,7 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
                       turn_server_addrs_list_t *udp_alternate_servers_list, turn_server_addrs_list_t *aux_servers_list,
                       int self_udp_balance, bool *no_multicast_peers, bool *allow_loopback_peers,
                       ip_range_list_t *ip_whitelist, ip_range_list_t *ip_blacklist,
-                      send_socket_to_relay_cb send_socket_to_relay, bool *secure_stun, bool *mobility, int server_relay,
+                      send_socket_to_relay_cb send_socket_to_relay, bool *secure_stun, bool *mobility,
                       send_turn_session_info_cb send_turn_session_info, int sock_buf_size,
                       allocate_bps_cb allocate_bps_func, int oauth, const char *oauth_server_name,
                       const char *acme_redirect, ALLOCATION_DEFAULT_ADDRESS_FAMILY allocation_default_address_family,

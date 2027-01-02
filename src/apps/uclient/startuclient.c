@@ -919,7 +919,7 @@ done:
 
 static int turn_create_permission(bool verbose, app_ur_conn_info *clnet_info, ioa_addr *peer_addr, int addrnum) {
 
-  if (no_permissions || (addrnum < 1)) {
+  if (addrnum < 1) {
     return 0;
   }
 

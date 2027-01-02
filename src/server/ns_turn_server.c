@@ -2650,7 +2650,7 @@ static void tcp_peer_accept_connection(ioa_socket_handle s, void *arg) {
       return;
     }
 
-    if (!can_accept_tcp_connection_from_peer(a, peer_addr, server->server_relay)) {
+    if (!can_accept_tcp_connection_from_peer(a, peer_addr)) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: peer has no permission to connect\n", __FUNCTION__);
       close_ioa_socket(s);
       FUNCEND;
@@ -3440,13 +3440,7 @@ static int handle_turn_send(turn_turnserver *server, ts_ur_super_session *ss, in
 
     } else if (!addr_any(&peer_addr) && addr_get_port(&peer_addr) != 0 && len >= 0) {
 
-      turn_permission_info *tinfo = NULL;
-
-      if (!(server->server_relay)) {
-        tinfo = allocation_get_permission(a, &peer_addr);
-      }
-
-      if (tinfo || (server->server_relay)) {
+      if (allocation_get_permission(a, &peer_addr)) {
 
         if (register_multiplex_peer(server, ss, &peer_addr, err_code, reason) < 0) {
           return 0;
@@ -5545,16 +5539,13 @@ static void peer_input_handler(ioa_socket_handle s, int event_type, ioa_net_data
     return;
   }
 
-  uint16_t chnum = 0;
-
-  ioa_network_buffer_handle nbh = NULL;
-
-  turn_permission_info *tinfo = allocation_get_permission(a, &(in_buffer->src_addr));
-  if (tinfo) {
-    chnum = get_turn_channel_number(tinfo, &(in_buffer->src_addr));
-  } else if (!(server->server_relay)) {
+  turn_permission_info *tinfo = allocation_get_permission(a, &in_buffer->src_addr);
+  if (!tinfo) {
     return;
   }
+
+  const uint16_t chnum = get_turn_channel_number(tinfo, &in_buffer->src_addr);
+  ioa_network_buffer_handle nbh = NULL;
 
   if (chnum) {
 
@@ -5648,7 +5639,7 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
                       turn_server_addrs_list_t *udp_alternate_servers_list, turn_server_addrs_list_t *aux_servers_list,
                       int self_udp_balance, bool *no_multicast_peers, bool *allow_loopback_peers,
                       ip_range_list_t *ip_whitelist, ip_range_list_t *ip_blacklist,
-                      send_socket_to_relay_cb send_socket_to_relay, bool *secure_stun, bool *mobility, int server_relay,
+                      send_socket_to_relay_cb send_socket_to_relay, bool *secure_stun, bool *mobility,
                       send_turn_session_info_cb send_turn_session_info, int sock_buf_size,
                       allocate_bps_cb allocate_bps_func, int oauth, const char *oauth_server_name,
                       const char *acme_redirect, ALLOCATION_DEFAULT_ADDRESS_FAMILY allocation_default_address_family,
@@ -5676,7 +5667,6 @@ void init_turn_server(turn_turnserver *server, turnserver_id id, int verbose, io
   server->allow_loopback_peers = allow_loopback_peers;
   server->secure_stun = secure_stun;
   server->mobility = mobility;
-  server->server_relay = server_relay;
   server->send_turn_session_info = send_turn_session_info;
   server->sock_buf_size = sock_buf_size;
   server->oauth = oauth;
