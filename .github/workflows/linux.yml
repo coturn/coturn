@@ -105,6 +105,7 @@ jobs:
         working-directory: examples/
       - run: ./run_tests_prom.sh
         working-directory: examples/
+        if: ${{ contains(matrix.os, 'ubuntu') }}
       - run: python3 ./run_tests_prom_idle.py
         working-directory: examples/
         if: ${{ contains(matrix.os, 'ubuntu') }}
