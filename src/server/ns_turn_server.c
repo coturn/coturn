@@ -3012,8 +3012,10 @@ int turnserver_accept_tcp_client_data_connection(turn_turnserver *server, tcp_co
       if (register_callback_on_ioa_socket(server->e, s, IOA_EV_READ, NULL, NULL, 1) < 0) {
         TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: cannot set TCP tmp client data input callback\n", __FUNCTION__);
         ioa_network_buffer_delete(server->e, nbh);
-      } else {
-        send_data_from_ioa_socket_nbh(s, NULL, nbh, TTL_IGNORE, TOS_IGNORE, NULL);
+      } else if (send_data_from_ioa_socket_nbh(s, NULL, nbh, TTL_IGNORE, TOS_IGNORE, NULL) >= 0 && s_to_delete) {
+        /* The answer is only queued yet, and the client needs the new nonce in it to try again. */
+        turn_close_ioa_socket_after_flush(s_to_delete);
+        s_to_delete = NULL;
       }
     }
   }

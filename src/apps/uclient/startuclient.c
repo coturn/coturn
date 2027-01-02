@@ -1655,13 +1655,13 @@ done:
   return ret;
 }
 
+/* Returns 1 if the server sent a new nonce. It closes the connection after an error response, so the
+ * caller has to connect again to use the nonce. */
 static int turn_tcp_connection_bind(int verbose, app_ur_conn_info *clnet_info, app_tcp_conn_info *atc, int errorOK) {
 
   int ret = 0;
   stun_buffer *request_message = (stun_buffer *)turn_calloc(1, sizeof(stun_buffer));
   stun_buffer *response_message = (stun_buffer *)turn_calloc(1, sizeof(stun_buffer));
-
-beg_cb:
 
   stun_init_request(STUN_METHOD_CONNECTION_BIND, request_message);
 
@@ -1737,7 +1737,11 @@ beg_cb:
         } else if (stun_is_challenge_response_str(response_message->buf, response_message->len, &err_code, err_msg,
                                                   sizeof(err_msg), clnet_info->realm, clnet_info->nonce,
                                                   clnet_info->server_name, &(clnet_info->oauth))) {
-          goto beg_cb;
+          if (verbose) {
+            TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "connection bind challenged: %d (%s)\n", err_code, (char *)err_msg);
+          }
+          ret = 1;
+          goto done;
         } else if (stun_is_error_response(response_message, &err_code, err_msg, sizeof(err_msg))) {
           cb_received = true;
           TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "connection bind error %d (%s)\n", err_code, (char *)err_msg);
@@ -1766,6 +1770,7 @@ done:
 void tcp_data_connect(app_ur_session *elem, uint32_t cid) {
   int clnet_fd;
   int connect_cycle = 0;
+  int bind_retries = 3;
 
 again:
 
@@ -1850,7 +1855,18 @@ again:
     }
   }
 
-  if (turn_tcp_connection_bind(clnet_verbose, &(elem->pinfo), elem->pinfo.tcp_conn[i], 0) < 0) {
+  const int bind_result = turn_tcp_connection_bind(clnet_verbose, &(elem->pinfo), elem->pinfo.tcp_conn[i], 0);
+  if (bind_result > 0 && bind_retries-- > 0) {
+    if (elem->pinfo.tcp_conn[i]->tcp_data_ssl) {
+      SSL_free(elem->pinfo.tcp_conn[i]->tcp_data_ssl);
+    }
+    socket_closesocket(clnet_fd);
+    free(elem->pinfo.tcp_conn[i]);
+    --elem->pinfo.tcp_conn_number;
+    goto again;
+  }
+
+  if (bind_result != 0) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_INFO, "%s: cannot BIND to tcp connection\n", __FUNCTION__);
   } else {
 
