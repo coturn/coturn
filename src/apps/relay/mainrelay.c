@@ -126,7 +126,6 @@ turn_params_t turn_params = {
     TURN_VERBOSE_NONE, /* verbose */
     false,             /* turn_daemon */
     false,             /* no_software_attribute */
-    false,             /* web_admin_listen_on_workers */
 
     false, /* do_not_use_config_file */
 
@@ -205,7 +204,6 @@ turn_params_t turn_params = {
     false,                              /* stun_only */
     false,                              /* no_stun */
     false,                              /* secure_stun */
-    0,                                  /* server_relay */
     0,                                  /* fingerprint */
     ':',                                /* rest_api_separator */
     STUN_DEFAULT_NONCE_EXPIRATION_TIME, /* stale_nonce */
@@ -223,6 +221,7 @@ turn_params_t turn_params = {
     false,                              /* prometheus disabled by default */
     DEFAULT_PROM_SERVER_PORT,           /* prometheus port */
     "",                                 /* prometheus address */
+    {{0}},                              /* resolved prometheus address */
     "/metrics",                         /* prometheus path */
     false, /* prometheus username labelling disabled by default when prometheus is enabled */
     false, /* prometheus TLS (HTTPS) disabled by default */
@@ -1192,6 +1191,7 @@ static char Usage[] =
     "						Warning: If this option is set, then MySQL password must be set in "
     "\"mysql-userdb\" option in encrypted format!\n"
     "						If you want to use cleartext password then do not set this option!\n"
+    "						The server does not start if 16 bytes cannot be read from the file.\n"
     "                        Default: none\n"
 #endif
 #if !defined(TURN_NO_MONGO)
@@ -1514,18 +1514,7 @@ static char Usage[] =
     "                        Default: 127.0.0.1\n"
     " --web-admin-port=<port>			Web-admin server port.\n"
     "                        Default: 8080\n"
-    " --web-admin-listen-on-workers			Enable for web-admin server to listens on STUN/TURN workers "
-    "STUN/TURN ports.\n"
-    "						By default it is disabled for security reasons!\n"
-    "						(This behavior used to be the default behavior, and was enabled by "
-    "default.)\n"
-    "                        Default: false\n"
-    " --server-relay					Server relay. NON-STANDARD AND DANGEROUS OPTION. Only for "
-    "those applications\n"
-    "						when we want to run server applications on the relay endpoints.\n"
-    "						This option eliminates the IP permissions check on the packets\n"
-    "						incoming to the relay endpoints.\n"
-    "                        Default: false\n"
+    " --web-admin-listen-on-workers			Deprecated and ignored. Use --web-admin on a dedicated port.\n"
     " --cli-max-output-sessions			Maximum number of output sessions in ps CLI command.\n"
     "						This value can be changed on-the-fly in CLI. The default value is "
     "256.\n"
@@ -1694,6 +1683,7 @@ static char AdminUsage[] =
     "	-p, --password			Password\n"
     "	-x, --key-path			Generates a 128 bit key into the given path.\n"
     "	-f, --file-key-path		Contains a 128 bit key in the given path.\n"
+    "					Has to come before -p (with -E) or -v.\n"
     "	-v, --verify			Verify a given base64 encrypted type password.\n"
 #if !defined(TURN_NO_SQLITE) || !defined(TURN_NO_PQ) || !defined(TURN_NO_MYSQL) || !defined(TURN_NO_MONGO) ||          \
     !defined(TURN_NO_HIREDIS)
@@ -1788,7 +1778,6 @@ enum EXTRA_OPTS {
   WEB_ADMIN_IP_OPT,
   WEB_ADMIN_PORT_OPT,
   WEB_ADMIN_LISTEN_ON_WORKERS_OPT,
-  SERVER_RELAY_OPT,
   CLI_MAX_SESSIONS_OPT,
   EC_CURVE_NAME_OPT,
   DH566_OPT,
@@ -1974,7 +1963,6 @@ static const struct myoption long_options[] = {
     {"web-admin-ip", required_argument, NULL, WEB_ADMIN_IP_OPT},
     {"web-admin-port", required_argument, NULL, WEB_ADMIN_PORT_OPT},
     {"web-admin-listen-on-workers", optional_argument, NULL, WEB_ADMIN_LISTEN_ON_WORKERS_OPT},
-    {"server-relay", optional_argument, NULL, SERVER_RELAY_OPT},
     {"cli-max-output-sessions", required_argument, NULL, CLI_MAX_SESSIONS_OPT},
     {"ec-curve-name", required_argument, NULL, EC_CURVE_NAME_OPT},
     {"dh566", optional_argument, NULL, DH566_OPT},
@@ -2150,6 +2138,8 @@ static void turn_require_random_bytes(void) {
   }
 }
 
+#define TURN_AES_128_KEY_SIZE 16
+
 static void generate_aes_128_key(char *filePath, unsigned char *returnedKey) {
   unsigned char key[16] = {0};
   turn_random_bytes(key, sizeof(key));
@@ -2166,6 +2156,22 @@ static void generate_aes_128_key(char *filePath, unsigned char *returnedKey) {
   // this function is only ever called with returnedKey
   // as fixed size char arrays of size 16.
   fclose(fptr);
+}
+
+static bool turn_load_aes_128_key(const char *path, unsigned char key[TURN_AES_128_KEY_SIZE]) {
+  FILE *f = fopen(path, "rb");
+  if (!f) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open Secret-Key file %s: %s\n", path, strerror(errno));
+    return false;
+  }
+  const size_t size = fread(key, 1, TURN_AES_128_KEY_SIZE, f);
+  fclose(f);
+  if (size != TURN_AES_128_KEY_SIZE) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Secret-Key file %s is too short: read %u of %u bytes\n", path,
+                  (unsigned int)size, (unsigned int)TURN_AES_128_KEY_SIZE);
+    return false;
+  }
+  return true;
 }
 
 unsigned char *base64decode(const void *b64_decode_this, int decode_this_many_bytes) {
@@ -2403,9 +2409,6 @@ static void set_option(int c, char *value) {
   case CLI_MAX_SESSIONS_OPT:
     cli_max_output_sessions = atoi(value);
     break;
-  case SERVER_RELAY_OPT:
-    turn_params.server_relay = get_bool_value(value);
-    break;
   case MOBILITY_OPT:
     turn_params.mobility = get_bool_value(value);
     break;
@@ -2442,7 +2445,9 @@ static void set_option(int c, char *value) {
     web_admin_port = get_port_value(value);
     break;
   case WEB_ADMIN_LISTEN_ON_WORKERS_OPT:
-    turn_params.web_admin_listen_on_workers = get_bool_value(value);
+    TURN_LOG_FUNC(
+        TURN_LOG_LEVEL_WARNING,
+        "Option --web-admin-listen-on-workers is deprecated and ignored. Use --web-admin on a dedicated port.\n");
     break;
 #if defined(WINDOWS)
     // TODO: implement it!!!
@@ -2739,6 +2744,12 @@ static void set_option(int c, char *value) {
     break;
   case PROMETHEUS_ADDRESS_OPT:
     STRCPY(turn_params.prometheus_address, value);
+    if (!turn_params.prometheus_address[0]) {
+      addr_set_any(&turn_params.prometheus_addr);
+    } else if (make_ioa_addr((const uint8_t *)value, 0, &turn_params.prometheus_addr) < 0) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot set prometheus address: %s\n", value);
+      memset(&turn_params.prometheus_addr, 0, sizeof(turn_params.prometheus_addr));
+    }
     break;
   case PROMETHEUS_PATH_OPT:
     STRCPY(turn_params.prometheus_path, value);
@@ -2850,6 +2861,11 @@ static void set_option(int c, char *value) {
     STRCPY(turn_params.dh_file, value);
     break;
   case SECRET_KEY_OPT:
+    /* An empty path means "no key file", and the MySQL password would be sent without decryption. */
+    if (!value || !value[0]) {
+      TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: --secret-key-file is set, but the file name is empty\n");
+      exit(-1);
+    }
     STRCPY(turn_params.secret_key_file, value);
     break;
   case PKEY_FILE_OPT:
@@ -3224,15 +3240,22 @@ static int disconnect_database(void) {
   return 0;
 }
 
+/* Options are handled in the order given, so the key has to come first. */
+static void turn_require_aes_128_key(bool key_loaded) {
+  if (!key_loaded) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "No AES key: set --file-key-path before --password or --verify\n");
+    exit(-1);
+  }
+}
+
 static int adminmain(int argc, char **argv) {
   int c = 0;
-  int rc = 0;
 
   TURNADMIN_COMMAND_TYPE ct = TA_COMMAND_UNKNOWN;
 
   int is_admin = 0;
-  FILE *fptr;
-  unsigned char generated_key[16]; // changed
+  unsigned char generated_key[TURN_AES_128_KEY_SIZE] = {0};
+  bool key_loaded = false;
 
   uint8_t user[STUN_MAX_USERNAME_SIZE + 1] = "\0";
   uint8_t realm[STUN_MAX_REALM_SIZE + 1] = "\0";
@@ -3393,6 +3416,7 @@ static int adminmain(int argc, char **argv) {
         exit(0);
       }
       if (print_enc_aes_password) {
+        turn_require_aes_128_key(key_loaded);
         encrypt_aes_128(pwd, generated_key);
         exit(0);
       }
@@ -3403,23 +3427,13 @@ static int adminmain(int argc, char **argv) {
       exit(0);
       break;
     case 'f':
-      fptr = fopen((char *)optarg, "r");
-      if (fptr == NULL) {
-        printf("No such file like %s\n", (char *)optarg);
-      } else {
-        fseek(fptr, 0, SEEK_SET);
-        rc = fread(generated_key, sizeof(char), 16, fptr);
-        if (rc == 0) {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: Secret-Key file is empty\n", __FUNCTION__);
-        } else {
-          if (rc != 16) {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: Secret-Key length is not enough\n", __FUNCTION__);
-          }
-        }
-        fclose(fptr);
+      if (!turn_load_aes_128_key(optarg, generated_key)) {
+        exit(-1);
       }
+      key_loaded = true;
       break;
     case 'v':
+      turn_require_aes_128_key(key_loaded);
       decrypt_aes_128((char *)optarg, generated_key);
       exit(0);
     case 'h':
@@ -3957,10 +3971,6 @@ int main(int argc, char **argv) {
     exit(-1);
   }
 
-  if (turn_params.server_relay) {
-    TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "CONFIG: WARNING: --server-relay: NON-STANDARD AND DANGEROUS OPTION.\n");
-  }
-
 #if !defined(TURN_NO_SQLITE)
   if (!strlen(turn_params.default_users_db.persistent_users_db.userdb) &&
       (turn_params.default_users_db.userdb_type == TURN_USERDB_TYPE_SQLITE)) {
@@ -4048,6 +4058,11 @@ int main(int argc, char **argv) {
   }
 
   turn_require_random_bytes();
+
+  if (turn_params.secret_key_file[0] && !turn_load_aes_128_key(turn_params.secret_key_file, turn_params.secret_key)) {
+    TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "CONFIG: --secret-key-file is set, but no key can be read from it\n");
+    exit(-1);
+  }
 
   if (use_web_admin && turn_params.no_tls) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_WARNING, "CONFIG: WARNING: web-admin support not compatible with --no-tls option.\n");
@@ -4489,7 +4504,6 @@ static int ServerALPNCallback(SSL *ssl, const unsigned char **out, unsigned char
 static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *method) {
   SSL_CTX *ctx = SSL_CTX_new(method);
   int err = 0;
-  int rc = 0;
   SSL_CTX_set_alpn_select_cb(ctx, ServerALPNCallback, NULL);
   SSL_CTX_set_default_passwd_cb_userdata(ctx, turn_params.tls_password);
   SSL_CTX_set_default_passwd_cb(ctx, pem_password_func);
@@ -4549,6 +4563,10 @@ static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *metho
 
     /* Set the verification depth to 9 */
     SSL_CTX_set_verify_depth(ctx, 9);
+
+    /* OpenSSL refuses to resume a session with a client certificate if this is not set. */
+    static const unsigned char session_id_context[] = "turnserver";
+    SSL_CTX_set_session_id_context(ctx, session_id_context, sizeof(session_id_context) - 1);
 
   } else {
     SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
@@ -4634,28 +4652,6 @@ static void set_ctx(SSL_CTX **out, const char *protocol, const SSL_METHOD *metho
         err = 1;
       }
       // No EVP_PKEY_free: SSL_CTX_set0_tmp_dh_pkey always takes ownership
-    }
-  }
-
-  { // secret key
-
-    if (turn_params.secret_key_file[0]) {
-      FILE *f = fopen(turn_params.secret_key_file, "r");
-
-      if (!f) {
-        TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "Cannot open Secret-Key file: %s\n", strerror(errno));
-      } else {
-        fseek(f, 0, SEEK_SET);
-        rc = fread(turn_params.secret_key, sizeof(char), 16, f);
-        if (rc == 0) {
-          TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: Secret-Key file is empty\n", __FUNCTION__);
-        } else {
-          if (rc != 16) {
-            TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "%s: ERROR: Secret-Key length is not enough\n", __FUNCTION__);
-          }
-        }
-        fclose(f);
-      }
     }
   }
 

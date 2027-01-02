@@ -144,6 +144,10 @@ cd examples
                                 # left (only TLS 1.3 suites). Needs
                                 # the openssl command line tool; SKIPs
                                 # otherwise.
+./run_tests_client_cert.sh      # pins that --CA-file refuses clients without
+                                # a certificate, that TLS and DTLS clients with
+                                # one can resume a session, and that a changed
+                                # CA ends the saved sessions.
 ./run_tests_md5_unavailable.sh  # pins that --use-auth-secret refuses to
                                 # start when the OpenSSL providers cannot
                                 # supply MD5 (base provider only). Needs
@@ -152,6 +156,13 @@ bash ./run_tests_random_unavailable.sh  # pins that turnserver refuses to start
                                 # and turnadmin writes no key and no salted
                                 # password when OpenSSL cannot supply random
                                 # bytes. Needs OpenSSL 3+; SKIPs otherwise.
+bash ./run_tests_secret_key_file.sh  # pins that turnadmin -E/-v and
+                                # turnserver --secret-key-file refuse a
+                                # missing, empty or short AES key file, and
+                                # turnserver an empty file name. With a MySQL
+                                # build, also that the key decrypts the
+                                # --mysql-userdb password without TLS (needs
+                                # python3; SKIPs that part otherwise).
 bash ./run_tests_proc_user.sh   # pins that a server started by root with
                                 # --proc-user also gives up the root group.
                                 # Needs root and /proc; SKIPs otherwise.
@@ -199,6 +210,7 @@ docker run --rm \
        ./run_tests_oauth.sh && ./run_tests_md5_unavailable.sh && \
        ./run_tests_cipher_list.sh && \
        bash ./run_tests_random_unavailable.sh && \
+       bash ./run_tests_secret_key_file.sh && \
        bash ./run_tests_proc_user.sh'
 ```
 

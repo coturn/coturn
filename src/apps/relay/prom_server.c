@@ -48,6 +48,10 @@
 
 #include "ebpf/turn_ebpf.h"
 
+/* By default libmicrohttpd keeps an idle connection forever, and one client can take all of them. */
+#define PROM_CONNECTION_TIMEOUT 10U /* seconds */
+#define PROM_CONNECTIONS_PER_IP 32U
+
 static prom_gauge_t *turn_ebpf_build_supported;
 static prom_gauge_t *turn_ebpf_enabled;
 static prom_gauge_t *turn_ebpf_observe_only;
@@ -451,10 +455,12 @@ void start_prometheus_server(void) {
   ioa_addr server_addr;
   addr_set_any(&server_addr);
   if (turn_params.prometheus_address[0]) {
-    if (make_ioa_addr((const uint8_t *)turn_params.prometheus_address, turn_params.prometheus_port, &server_addr) < 0) {
+    if (!turn_params.prometheus_addr.ss.sa_family) {
       TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "could not parse prometheus collector's server address\n");
       return;
     }
+    addr_cpy(&server_addr, &turn_params.prometheus_addr);
+    addr_set_port(&server_addr, turn_params.prometheus_port);
 
     if (is_ipv6_enabled() && server_addr.ss.sa_family == AF_INET6) {
       flags |= MHD_USE_IPv6;
@@ -477,12 +483,16 @@ void start_prometheus_server(void) {
 
   struct MHD_Daemon *daemon;
   if (turn_params.prometheus_tls) {
-    daemon = MHD_start_daemon(flags, 0, NULL, NULL, &promhttp_handler, NULL, MHD_OPTION_LISTENING_ADDRESS_REUSE, 1,
-                              MHD_OPTION_SOCK_ADDR, &server_addr, MHD_OPTION_HTTPS_MEM_CERT, https_cert,
-                              MHD_OPTION_HTTPS_MEM_KEY, https_key, MHD_OPTION_END);
+    daemon =
+        MHD_start_daemon(flags, 0, NULL, NULL, &promhttp_handler, NULL, MHD_OPTION_LISTENING_ADDRESS_REUSE, 1,
+                         MHD_OPTION_SOCK_ADDR, &server_addr, MHD_OPTION_CONNECTION_TIMEOUT, PROM_CONNECTION_TIMEOUT,
+                         MHD_OPTION_PER_IP_CONNECTION_LIMIT, PROM_CONNECTIONS_PER_IP, MHD_OPTION_HTTPS_MEM_CERT,
+                         https_cert, MHD_OPTION_HTTPS_MEM_KEY, https_key, MHD_OPTION_END);
   } else {
-    daemon = MHD_start_daemon(flags, 0, NULL, NULL, &promhttp_handler, NULL, MHD_OPTION_LISTENING_ADDRESS_REUSE, 1,
-                              MHD_OPTION_SOCK_ADDR, &server_addr, MHD_OPTION_END);
+    daemon =
+        MHD_start_daemon(flags, 0, NULL, NULL, &promhttp_handler, NULL, MHD_OPTION_LISTENING_ADDRESS_REUSE, 1,
+                         MHD_OPTION_SOCK_ADDR, &server_addr, MHD_OPTION_CONNECTION_TIMEOUT, PROM_CONNECTION_TIMEOUT,
+                         MHD_OPTION_PER_IP_CONNECTION_LIMIT, PROM_CONNECTIONS_PER_IP, MHD_OPTION_END);
   }
   if (daemon == NULL) {
     TURN_LOG_FUNC(TURN_LOG_LEVEL_ERROR, "could not start prometheus collector\n");

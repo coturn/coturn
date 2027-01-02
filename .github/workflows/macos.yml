@@ -73,6 +73,8 @@ jobs:
         working-directory: examples/
       - run: bash ./run_tests_random_unavailable.sh
         working-directory: examples/
+      - run: bash ./run_tests_secret_key_file.sh
+        working-directory: examples/
       - run: ./run_tests_alpn.sh
         working-directory: examples/
       - run: ./run_tests_ipv6_relay.sh
@@ -155,6 +157,8 @@ jobs:
       - run: ./run_tests_md5_unavailable.sh
         working-directory: examples/
       - run: bash ./run_tests_random_unavailable.sh
+        working-directory: examples/
+      - run: bash ./run_tests_secret_key_file.sh
         working-directory: examples/
       - run: ./run_tests_alpn.sh
         working-directory: examples/

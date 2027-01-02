@@ -135,6 +135,7 @@ User database settings:
 			then set in this option the file path of the secret key. The key which is used to encrypt MySQL password.
 			Warning: If this option is set, then MySQL password must be set in "mysql-userdb" option in encrypted format!
 			If you want to use cleartext password then do not set this option!
+			The server does not start if 16 bytes cannot be read from the file.
 -J, --mongo-userdb	User database connection string for MongoDB.
 		This database can be used for long-term credentials mechanism,
 		and it can store the secret value
@@ -294,13 +295,6 @@ Flags:
 
 --cli		Turn ON the CLI support. By default it is always OFF.
 			See also options --cli-ip and --cli-port.
-
---server-relay		Server relay. NON-STANDARD AND DANGEROUS OPTION.
-			Only for those applications when we want to run
-			server applications on the relay endpoints.
-			This option eliminates the IP permissions check
-			on the packets incoming to the relay endpoints.
-			See http://tools.ietf.org/search/rfc5766#section-17.2.3 .
 
 --udp-self-balance	(recommended for older Linuxes only)
 			Automatically balance UDP traffic over auxiliary servers
@@ -765,9 +759,7 @@ Options with values:
 --web-admin-ip=<IP>	Local system IP address to be used for Web-admin server endpoint. Default value is 127.0.0.1.
 
 --web-admin-port=<port>  Web-admin server port. Default is 8080.
---web-admin-listen-on-workers   Enable for web-admin server to listens on STUN/TURN workers STUN/TURN ports.
-			By default it is disabled for security reasons!
-			(This behavior used to be the default behavior, and was enabled by default.)
+--web-admin-listen-on-workers   Deprecated and ignored. Use the dedicated --web-admin listener.
 
 --rfc5780			Enable RFC5780 (NAT behavior discovery).
                     Originally, if there are more than one listener address from the same
