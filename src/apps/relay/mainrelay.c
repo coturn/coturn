@@ -1514,7 +1514,6 @@ static char Usage[] =
     " --web-admin-port=<port>			Web-admin server port.\n"
     "                        Default: 8080\n"
     " --web-admin-listen-on-workers			Deprecated and ignored. Use --web-admin on a dedicated port.\n"
-    "                        Default: false\n"
     " --cli-max-output-sessions			Maximum number of output sessions in ps CLI command.\n"
     "						This value can be changed on-the-fly in CLI. The default value is "
     "256.\n"
