@@ -126,7 +126,9 @@ SOCKET_TYPE get_ioa_socket_type(const ioa_socket_handle s) { return s->st; }
 int ioa_socket_tobeclosed(const ioa_socket_handle s) { return s->tobeclosed; }
 
 void set_ioa_socket_tobeclosed(ioa_socket_handle s) { s->tobeclosed = 1; }
-void turn_close_ioa_socket_after_flush(ioa_socket_handle s) { UNUSED_ARG(s); }
+
+static ioa_socket_handle closed_after_flush;
+void turn_close_ioa_socket_after_flush(ioa_socket_handle s) { closed_after_flush = s; }
 
 ioa_socket_handle detach_ioa_socket(ioa_socket_handle s) {
   UNUSED_ARG(s);
@@ -1547,6 +1549,8 @@ static int bind_connection(tcp_connection_id id, ioa_socket_handle data_socket) 
   data_socket->family = AF_INET;
   data_socket->st = TCP_SOCKET;
   mobility_detached = data_socket; /* the only other socket that takes a callback here */
+  mobility_detached_closes = 0;
+  closed_after_flush = NULL;
 
   const int ret = turnserver_accept_tcp_client_data_connection(&server, id, &tid, data_socket, 0, &in_buffer, 0);
   TEST_ASSERT_EQUAL_PTR(data_socket, sent_capture.s);
@@ -1554,6 +1558,9 @@ static int bind_connection(tcp_connection_id id, ioa_socket_handle data_socket) 
   uint8_t err_msg[1025];
   if (stun_is_error_response_str(sent_capture.payload, sent_capture.len, &err_code, err_msg, sizeof(err_msg))) {
     TEST_ASSERT_EQUAL_INT(-1, ret);
+    /* The answer is still in the output queue. */
+    TEST_ASSERT_EQUAL_PTR(data_socket, closed_after_flush);
+    TEST_ASSERT_EQUAL_UINT(0, mobility_detached_closes);
     return err_code;
   }
   TEST_ASSERT_TRUE(stun_is_success_response_str(sent_capture.payload, sent_capture.len));
@@ -1626,6 +1633,36 @@ static void test_connection_can_be_bound_after_a_wrong_key(void) {
   make_connection_bind(SESSION_REALM);
   session_key[0] ^= 1;
   check_owner_can_bind_after(401);
+}
+
+static void test_connection_expires_after_a_refused_bind(void) {
+  ur_map *connections = ur_map_create();
+  server.tcp_relay_connections = connections;
+  ss.alloc.tcp_connections = connections;
+  ioa_addr peer;
+  make_addr(&peer, PEER_A, PEER_PORT_A);
+  int err_code = 0;
+  tcp_connection *connection = create_tcp_connection(server.id, &ss.alloc, NULL, &peer, &err_code);
+  TEST_ASSERT_NOT_NULL(connection);
+  connection->state = TC_STATE_PEER_CONNECTED;
+  connection->conn_bind_timeout = set_ioa_timer(NULL, TCP_CONN_BIND_TIMEOUT, 0, tcp_conn_bind_timeout_handler,
+                                                connection, 0, "tcp_conn_bind_timeout_handler");
+  const tcp_connection_id id = connection->id;
+
+  authenticate_session();
+  make_connection_bind(OTHER_REALM);
+  ioa_socket refused_socket = {0};
+  TEST_ASSERT_EQUAL_INT(441, bind_connection(id, &refused_socket));
+  TEST_ASSERT_NOT_NULL(connection->conn_bind_timeout);
+  TEST_ASSERT_EQUAL_PTR(connection, get_tcp_connection_by_id(connections, id));
+
+  tcp_conn_bind_timeout_handler(NULL, connection);
+  TEST_ASSERT_NULL(get_tcp_connection_by_id(connections, id));
+  TEST_ASSERT_NULL(get_tcp_connection_by_peer(&ss.alloc, &peer));
+
+  ss.alloc.tcp_connections = NULL;
+  server.tcp_relay_connections = NULL;
+  ur_map_free(&connections);
 }
 
 static uint64_t routed_connection_id;
@@ -2916,6 +2953,7 @@ int main(void) {
   RUN_TEST(test_connection_can_be_bound_after_a_wrong_realm);
   RUN_TEST(test_connection_can_be_bound_after_an_expired_nonce);
   RUN_TEST(test_connection_can_be_bound_after_a_wrong_key);
+  RUN_TEST(test_connection_expires_after_a_refused_bind);
   RUN_TEST(test_refresh_uses_first_lifetime);
   RUN_TEST(test_refresh_routes_first_mobility_ticket);
   RUN_TEST(test_allocate_changed_origin_reloads_credentials_in_selected_realm);
